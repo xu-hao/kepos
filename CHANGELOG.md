@@ -4,6 +4,9 @@ All notable changes to `kepos` are documented in this file.
 
 ## Unreleased
 
+- `kepos scan` no longer attributes an Antigravity command to the repository when a
+  `file://` working directory let a relative path or `cd` leave it; a `file://` URI
+  with a host part drops the call (`#10`).
 - `kepos scan` incrementally mines recurring friction without calling a model: Git
   fix/revert/fixup hotspots, fixup bursts, coupling between distant modules, and added
   inline suppressions; failing, flaky, slow, and retried checks in opted-in gate logs

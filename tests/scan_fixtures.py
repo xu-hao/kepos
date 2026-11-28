@@ -166,8 +166,9 @@ class Antigravity:
         content = f"<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nx\n</ADDITIONAL_METADATA>"
         return self.record("USER_EXPLICIT", "USER_INPUT", content=content)
 
-    def command(self, command: str, code: int = 0, output: str = "") -> list[dict[str, Any]]:
-        call = {"name": "run_command", "args": {"CommandLine": json.dumps(command)}}
+    def command(self, command: str, code: int = 0, output: str = "", **arguments: str) -> list[dict[str, Any]]:
+        encoded = {name: json.dumps(value) for name, value in {"CommandLine": command, **arguments}.items()}
+        call = {"name": "run_command", "args": encoded}
         content = f"Created At: {STAMP}\nCommand exited with code {code}\nOutput:\n{output}"
         return [
             self.record("MODEL", "PLANNER_RESPONSE", tool_calls=[call]),

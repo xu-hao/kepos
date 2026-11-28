@@ -298,6 +298,26 @@ def test_antigravity_last_conversation_cache_also_scopes(repo, tmp_path, capsys,
     assert payload["findings"] == [] and LEAK not in everything
 
 
+@pytest.mark.parametrize(("scheme", "kept"), [
+    ("", {"make local": 1}),
+    ("file://", {"make local": 1}),
+    ("file://localhost", {}),  # A URI with a host part names no local directory.
+], ids=["plain-cwd", "file-uri-cwd", "file-uri-with-host-cwd"])
+@pytest.mark.parametrize("escape", ["-f ../../../other/Makefile", "&& cd ../../.. && make"], ids=["operand", "cd"])
+def test_antigravity_command_directory_is_resolved_before_confinement(
+    repo, tmp_path, capsys, monkeypatch, scheme: str, kept: dict[str, int], escape: str
+) -> None:
+    init_repo(tmp_path / "work" / "other")
+    inside = f"{scheme}{repo / 'docs' / 'guides'}"
+    host = Antigravity()
+    host.map("conv-a", repo)
+    # From docs/guides, three levels up is outside this repository.
+    jsonl(host.path("conv-a"), [*host.command(f"make {LEAK} {escape}", 2, Cwd=inside),
+                                *host.command("make local -f ../../README.md", 2, Cwd=inside)])
+    payload, everything = scan_all(repo, capsys, monkeypatch)
+    assert commands(payload) == kept and LEAK not in everything
+
+
 def test_explicit_transcript_directories_are_still_confined(repo, tmp_path, capsys, monkeypatch) -> None:
     other = init_repo(tmp_path / "work" / "other")
     export = tmp_path / "export"
