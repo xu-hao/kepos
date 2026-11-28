@@ -4,6 +4,18 @@ All notable changes to `kepos` are documented in this file.
 
 ## Unreleased
 
+- `skills/prune/SKILL.md`: the subtraction and compaction skill. It audits bloated
+  instructions and docs, compatibility shims, dead code, and tautological or mock-only
+  tests, requires proof for each removal, routes enforceable prose through `harden`,
+  and ratchets the smaller footprint in (`#5`).
+- Plugin manifests and marketplace catalogs for Codex, Claude Code, Antigravity, and
+  Gemini CLI, plus a trigger-only `AGENTS.snippet.md` to add to project instructions
+  (`#5`).
+- Sphinx + MyST documentation configured for Read the Docs; the README is now an
+  overview that links to it, and installs from the repository (`#5`).
+- `scripts/check` also runs `ruff`, `mypy`, `scripts/check-plugins.py` (manifest
+  consistency plus native host validation from temporary home directories), and a
+  warning-free Sphinx build (`#5`).
 - `kepos scan` no longer attributes an Antigravity command to the repository when a
   `file://` working directory let a relative path or `cd` leave it; a `file://` URI
   with a host part drops the call (`#10`).
