@@ -62,6 +62,7 @@ def stream_git(args: list[str], cwd: Path) -> Iterator[str]:
         _command(args), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         encoding="utf-8", errors="replace",
     ) as proc:
+        assert proc.stdout is not None  # stdout=PIPE always provides a stream
         yield from proc.stdout
     if proc.returncode != 0:
         raise KeposError(f"git {args[0]} failed in {cwd} with status {proc.returncode}")

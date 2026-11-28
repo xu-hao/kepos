@@ -209,6 +209,10 @@ class _Scanner:
         return consumed, count
 
 
+def _fixed_host(host: str) -> Callable[[str], str | None]:
+    return lambda _path: host
+
+
 def _sources(directories: list[str] | None, environ: dict[str, str],
              workspace: Workspace) -> Iterator[tuple[str, Iterator[str], Callable[[str], str | None]]]:
     """Yield ``(source key, candidate paths, host resolver)`` for each place to look."""
@@ -222,7 +226,7 @@ def _sources(directories: list[str] | None, environ: dict[str, str],
         return
     for host, base in host_bases(environ):
         real = os.path.realpath(base)
-        yield f"{host}:{real}", ADAPTERS[host].discover(real, workspace), lambda _path, host=host: host
+        yield f"{host}:{real}", ADAPTERS[host].discover(real, workspace), _fixed_host(host)
 
 
 def mine_transcripts(workspace: Workspace, cursor: dict[str, Any], *, now: float,

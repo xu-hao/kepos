@@ -42,7 +42,10 @@ def _lines(path: str) -> Iterator[dict[str, Any]]:
 
 
 def _local_path(value: str) -> str:
-    return value.removeprefix("file://")
+    """Return the local path a value names; a ``file://`` URI with a host part names none."""
+
+    path = value.removeprefix("file://")
+    return path if path == value or path.startswith("/") else ""
 
 
 def conversation_workspaces(base: str) -> dict[str, set[str]]:
@@ -114,16 +117,17 @@ def _tool_call(call: dict[str, Any], ident: str, cwd: str, workspace: Workspace)
     if not isinstance(name, str) or not isinstance(raw, dict):
         return None
     arguments = {key: _decode(value) for key, value in raw.items()}
-    paths = [_local_path(arguments[k]) for k in PATH_ARGUMENTS if isinstance(arguments.get(k), str)]
-    if not all(workspace.contains(path, cwd) for path in paths):
+    paths = {key: _local_path(arguments[key]) for key in PATH_ARGUMENTS if isinstance(arguments.get(key), str)}
+    if not all(workspace.contains(path, cwd) for path in paths.values()):
         return None
     if name in SHELL_TOOLS:
         command = arguments.get("CommandLine")
-        directory = workspace.resolve(str(arguments.get("Cwd") or cwd), cwd)
-        if not isinstance(command, str) or workspace.command_leaves(command, directory):
+        # The command is analyzed from the very path the containment check accepted.
+        directory = workspace.resolve(paths.get("Cwd", cwd), cwd)
+        if not isinstance(command, str) or directory is None or workspace.command_leaves(command, directory):
             return None
         return ToolCall(ident, ident, name, "shell", command=command)
-    target = workspace.relative(paths[0], cwd) if paths else None
+    target = workspace.relative(next(iter(paths.values())), cwd) if paths else None
     return ToolCall(ident, ident, name, "edit" if name in EDIT_TOOLS else "other", target=target)
 
 

@@ -7,7 +7,7 @@ max_lines = 200
 max_bytes = 16384
 
 [files]
-exclude = []
+exclude = ["docs/_build"]  # generated Sphinx output
 max_lines = 600
 max_bytes = 32768
 

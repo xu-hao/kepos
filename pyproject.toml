@@ -24,7 +24,8 @@ classifiers = [
 
 [project.optional-dependencies]
 test = ["pytest>=8", "build"]
-dev = ["pytest>=8", "build"]
+docs = ["sphinx>=7.4", "myst-parser>=4", "furo"]
+dev = ["pytest>=8", "build", "mypy>=1.11", "ruff>=0.8", "sphinx>=7.4", "myst-parser>=4", "furo"]
 
 [project.scripts]
 kepos = "kepos.cli:main"
@@ -43,3 +44,20 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+# Pinned so the gate does not change with ruff's defaults or a user-level config.
+select = ["E", "F", "W", "B"]
+
+[tool.mypy]
+python_version = "3.11"
+mypy_path = "src:tests"
+explicit_package_bases = true
+files = ["src", "tests", "scripts"]
+check_untyped_defs = true
+warn_redundant_casts = true
+warn_unused_configs = true

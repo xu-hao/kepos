@@ -21,8 +21,9 @@ from kepos.store import resolve_kepos_store
 
 
 def _add_scope(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--root", type=Path, default=None,
-                        help="Workspace root (default: nearest ancestor with kepos policy, else the current directory).")
+    parser.add_argument(
+        "--root", type=Path, default=None,
+        help="Workspace root (default: nearest ancestor with kepos policy, else the current directory).")
     parser.add_argument("--config", type=Path, default=None,
                         help="Explicit policy file (kepos.toml, or pyproject.toml with [tool.kepos]).")
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON.")

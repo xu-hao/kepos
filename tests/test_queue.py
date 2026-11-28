@@ -22,7 +22,8 @@ SUMMARY = "JSON envelope emit duplicated across subcommands"
 
 
 def add(cwd: Path, capsys, monkeypatch, *extra: str, summary: str = SUMMARY) -> dict:
-    code, payload = kepos_json(["queue", "add", summary, "--kind", "duplicate-helper", *extra], cwd, capsys, monkeypatch)
+    args = ["queue", "add", summary, "--kind", "duplicate-helper", *extra]
+    code, payload = kepos_json(args, cwd, capsys, monkeypatch)
     assert code == 0, payload
     return payload
 
@@ -395,7 +396,7 @@ def _run_workers(commands: list[tuple[Path, list[str]]], env: dict[str, str]) ->
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
-    for proc, (_, err) in zip(procs, outputs):
+    for proc, (_, err) in zip(procs, outputs, strict=True):
         assert proc.returncode == 0, err
     return [json.loads(out) for out, _ in outputs]
 

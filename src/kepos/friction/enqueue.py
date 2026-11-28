@@ -56,7 +56,7 @@ def enqueue_findings(database: Path, findings: list[dict[str, Any]], ledger: Led
                      sent: dict[str, list[str]], threshold: int) -> dict[str, Any]:
     """Queue the occurrences of ``findings`` not sent before, updating ``sent`` as each lands."""
 
-    totals = {"database": str(database), "created": 0, "recurred": 0, "sightings": 0}
+    totals: dict[str, Any] = {"database": str(database), "created": 0, "recurred": 0, "sightings": 0}
     pending = []
     for item in findings:
         already = set(sent.get(item["id"], ()))

@@ -119,7 +119,7 @@ def _script(args: list[str]) -> str | None:
     return next((_program(a) for a in args if not a.startswith("-") and not a.startswith("<")), None)
 
 
-def _describe_python(args: list[str], depth: int) -> str:
+def _describe_python(args: list[str], depth: int) -> str | None:
     if "-m" in args[:-1]:
         at = args.index("-m")
         module, rest = args[at + 1], args[at + 2:]

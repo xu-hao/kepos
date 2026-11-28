@@ -18,7 +18,7 @@ from pathlib import Path
 import re
 import sqlite3
 import tempfile
-from typing import Any, Iterator, Sequence
+from typing import Any, Iterator, Literal, Sequence, overload
 
 from kepos.models import KeposError
 
@@ -86,6 +86,14 @@ def validate_kind(kind: str) -> str:
     if len(kind) > MAX_KIND or not KIND_PATTERN.match(kind):
         raise KeposError(f"--kind must be a lowercase kebab-case slug of at most {MAX_KIND} characters: {kind!r}")
     return kind
+
+
+@overload
+def validate_text(label: str, value: str | None, *, required: Literal[True]) -> str: ...
+
+
+@overload
+def validate_text(label: str, value: str | None, *, required: bool = False) -> str | None: ...
 
 
 def validate_text(label: str, value: str | None, *, required: bool = False) -> str | None:
@@ -257,9 +265,10 @@ def _keep_wal_on_close(conn: sqlite3.Connection) -> None:
     """
 
     option = getattr(sqlite3, "SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE", None)
-    if option is not None:
+    setconfig = getattr(conn, "setconfig", None)
+    if option is not None and setconfig is not None:
         try:
-            conn.setconfig(option, True)
+            setconfig(option, True)
         except sqlite3.Error:
             pass
 
@@ -362,6 +371,7 @@ class SmellQueue:
                     "closed_at = CASE WHEN ? = 'dismissed' THEN closed_at END WHERE id = ?",
                     (sightings, stamp, status, status, smell_id),
                 )
+            assert smell_id is not None  # a successful INSERT always sets lastrowid
             added = 0
             for item in dict.fromkeys(evidence):
                 added += self.conn.execute(

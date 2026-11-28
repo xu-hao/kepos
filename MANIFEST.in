@@ -2,3 +2,9 @@ include AGENTS.md CHANGELOG.md LICENSE README.md gardenia.toml kepos.toml
 recursive-include scripts *
 recursive-include tests *.py
 recursive-include skills *.md
+include AGENTS.snippet.md .readthedocs.yaml
+include plugin.json gemini-extension.json
+include .agents/plugins/marketplace.json .codex-plugin/plugin.json .antigravity-plugin/plugin.json
+include .claude-plugin/plugin.json .claude-plugin/marketplace.json
+recursive-include docs *.md *.py
+prune docs/_build

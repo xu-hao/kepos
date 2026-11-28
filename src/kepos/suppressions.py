@@ -70,7 +70,7 @@ def count_python(text: str, tree: ast.Module) -> Counter[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             dotted = _dotted(node)
-            kind = _attribute_kind(dotted) if dotted else None
-            if kind:
-                counts[kind] += 1
+            used = _attribute_kind(dotted) if dotted else None
+            if used:
+                counts[used] += 1
     return +counts

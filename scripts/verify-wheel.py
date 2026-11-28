@@ -21,8 +21,8 @@ MODULES = (
     "queue.py", "queue_cli.py", "ratchet.py", "scan.py", "store.py", "suppressions.py", "tomlwrite.py", "tree.py",
     *(f"friction/{name}.py" for name in (
         "__init__", "antigravity", "claude", "clock", "codex", "codexresults", "commands", "diffmarks",
-        "enqueue", "findings", "gatelog", "gatesignatures", "githistory", "gitio", "ledger", "redact", "signals", "state",
-        "transcripts", "workspace",
+        "enqueue", "findings", "gatelog", "gatesignatures", "githistory", "gitio", "ledger", "redact", "signals",
+        "state", "transcripts", "workspace",
     )),
 )
 
@@ -52,9 +52,24 @@ with tarfile.open(sdist) as archive:
     for required in (
         "README.md", "LICENSE", "CHANGELOG.md", "AGENTS.md", "gardenia.toml", "kepos.toml", "pyproject.toml",
         "scripts/check", "scripts/verify-wheel.py", "tests/conftest.py", "src/kepos/__init__.py",
-        "skills/harden/SKILL.md",
+        "skills/harden/SKILL.md", "skills/prune/SKILL.md", "AGENTS.snippet.md", "scripts/check-plugins.py",
+        "plugin.json", "gemini-extension.json", ".agents/plugins/marketplace.json", ".codex-plugin/plugin.json",
+        ".antigravity-plugin/plugin.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
+        ".readthedocs.yaml", "docs/conf.py", "docs/index.md", "docs/quickstart.md", "docs/skills.md",
+        "docs/cli.md", "docs/configuration.md", "docs/reference.md", "docs/changelog.md",
     ):
         assert f"kepos-{expected}/{required}" in sdist_names, f"Missing from sdist: {required}"
+    assert not any(name.startswith(f"kepos-{expected}/docs/_build") for name in sdist_names), "built docs in sdist"
+
+# The sdist alone must carry a self-consistent plugin payload.
+with tempfile.TemporaryDirectory(prefix="kepos-sdist-") as tmpdir:
+    with tarfile.open(sdist) as archive:
+        if hasattr(tarfile, "data_filter"):
+            archive.extractall(tmpdir, filter="data")
+        else:
+            archive.extractall(tmpdir)
+    unpacked = Path(tmpdir) / f"kepos-{expected}"
+    subprocess.run([sys.executable, "scripts/check-plugins.py", "--root", str(unpacked), "--no-native"], check=True)
 
 # Install the wheel into a clean virtual environment outside the checkout and exercise the CLI.
 with tempfile.TemporaryDirectory(prefix="kepos-wheel-") as tmpdir:
@@ -99,5 +114,13 @@ with tempfile.TemporaryDirectory(prefix="kepos-wheel-") as tmpdir:
                  "--gate-log", str(root / "gate.log"), "--no-transcripts"]
     scanned = json.loads(subprocess.check_output(scan_args, cwd=workspace, env={**env, "HOME": str(root)}))
     assert scanned["format"] == "kepos-scan-v1" and scanned["processed"]["gate_logs"]["lines"] == 1, scanned
+
+    # `scan --enqueue` hands findings to the queue that `queue list` reads from the same state directory.
+    enqueued = json.loads(subprocess.check_output([*scan_args, "--enqueue", "--min-count", "1"], cwd=workspace,
+                                                  env={**env, "HOME": str(root)}))["enqueued"]
+    assert enqueued["sightings"] == 1 and enqueued["created"] == 1, enqueued
+    listed = json.loads(subprocess.check_output(
+        [str(kepos_bin), "queue", "list", "--json", "--state-dir", str(root / "scan-state")], cwd=workspace, env=env))
+    assert [(smell["kind"], smell["count"]) for smell in listed["items"]] == [("gate-failure", 1)], listed
 
 print(f"Verified kepos {expected} sdist and clean installed wheel")

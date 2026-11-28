@@ -1,0 +1,14 @@
+{
+  "name": "kepos",
+  "description": "Context budgets, structural and escape-hatch ratchets, friction scanning, and a shared smell queue for coding agents, with the harden and prune skills.",
+  "owner": {
+    "name": "kepos contributors"
+  },
+  "plugins": [
+    {
+      "name": "kepos",
+      "source": "./",
+      "description": "Context budgets, structural and escape-hatch ratchets, friction scanning, and a shared smell queue for coding agents, with the harden and prune skills."
+    }
+  ]
+}

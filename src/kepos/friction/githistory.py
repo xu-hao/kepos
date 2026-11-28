@@ -78,7 +78,7 @@ def distant(first: str, second: str) -> bool:
 
     left, right = _module(first), _module(second)
     shared = 0
-    for one, other in zip(left, right):
+    for one, other in zip(left, right, strict=False):  # stops at the shorter module path
         if one != other:
             break
         shared += 1
@@ -132,7 +132,7 @@ def _churn(commit: Commit, sources: list[str], stats: dict[str, list[int]]) -> l
     category = classify_subject(commit.subject)
     found = []
     for path in sources:
-        touches, last = stats.get(path, [0, None])
+        touches, last = stats.get(path) or (0, None)
         if category is not None:
             found.append(_observe(commit, "fix-hotspot", path, path, tags=(category,)))
             if last is not None and 0 <= commit.committed - last <= BURST_WINDOW_SECONDS:
@@ -163,7 +163,7 @@ def _existing(workspace: Workspace, shas: list[str]) -> list[str]:
     if not shas:
         return []
     output = git_output(["cat-file", "--batch-check"], workspace.root, "".join(f"{s}\n" for s in shas))
-    return [sha for sha, line in zip(shas, output.splitlines()) if line.split()[1:2] == ["commit"]]
+    return [sha for sha, line in zip(shas, output.splitlines(), strict=False) if line.split()[1:2] == ["commit"]]
 
 
 def _next_tips(workspace: Workspace, head: str, previous: list[str]) -> list[str]:

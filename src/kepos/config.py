@@ -205,7 +205,8 @@ def _parse_entries(label: str, category: str, body: Any) -> dict[tuple[str, str,
             raise KeposError(f"{label}: ratchets.{category}.{key!r} must be a non-empty table of metrics")
         for metric, value in metrics.items():
             if metric not in allowed:
-                raise KeposError(f"{label}: ratchets.{category}.{key!r}: unknown metric {metric!r}; known: {list(allowed)}")
+                raise KeposError(
+                    f"{label}: ratchets.{category}.{key!r}: unknown metric {metric!r}; known: {list(allowed)}")
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise KeposError(f"{label}: ratchets.{category}.{key!r}.{metric} must be a non-negative integer")
             entries[(category, key, metric)] = value
@@ -248,6 +249,7 @@ def parse_baseline(table: Any, label: str) -> Baseline:
 def load_config(root: Path, config_path: Path | None = None) -> Config:
     """Load policy for ``root`` (or an explicit file), falling back to defaults."""
 
+    found: tuple[Path, str, dict[str, Any]] | None
     if config_path is not None:
         if not config_path.is_file():
             raise KeposError(f"config file not found: {config_path}")
