@@ -1,0 +1,3 @@
+include AGENTS.md CHANGELOG.md LICENSE README.md gardenia.toml kepos.toml
+recursive-include scripts *
+recursive-include tests *.py
