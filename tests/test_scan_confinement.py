@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import shutil
 
 import pytest
 
@@ -153,8 +155,6 @@ def test_a_new_worktree_brings_older_sessions_into_view(repo, tmp_path, capsys, 
     linked = tmp_path / "later-wt"
     agent = Claude(linked, session="early")
     path = jsonl(agent.path(), agent.bash("make early", 2))
-    import os
-
     os.utime(path, (1_000_000, 1_000_000))
     assert scan(repo, capsys, monkeypatch, "--min-count", "1")["findings"] == []
     git(["worktree", "add", "-q", "-b", "later", str(linked)], repo)
@@ -164,8 +164,6 @@ def test_a_new_worktree_brings_older_sessions_into_view(repo, tmp_path, capsys, 
 def test_removed_worktree_path_reused_by_another_repository(repo, tmp_path, capsys, monkeypatch) -> None:
     reused = tmp_path / "reused"
     git(["worktree", "add", "-q", "-b", "gone", str(reused)], repo)
-    import shutil
-
     shutil.rmtree(reused)
     init_repo(reused)
     agent = Claude(reused)
@@ -225,6 +223,20 @@ def test_antigravity_requires_every_mapped_workspace_inside(repo, tmp_path, caps
     payload, everything = scan_all(repo, capsys, monkeypatch)
     assert commands(payload) == {"make local": 2} and LEAK not in everything
     assert "conv-foreign" not in everything and "conv-unmapped" not in everything
+
+
+@pytest.mark.parametrize("explicit", [False, True], ids=["default-location", "transcripts-dir"])
+def test_antigravity_mapping_recorded_after_a_scan_is_still_picked_up(
+    repo, tmp_path, capsys, monkeypatch, explicit: bool
+) -> None:
+    host = Antigravity(tmp_path / "export" if explicit else None)
+    args = ["--min-count", "1", *(["--transcripts", str(host.base)] if explicit else [])]
+    path = jsonl(host.path("conv-late"), host.command("make late", 2))
+    os.utime(path, (1_000_000, 1_000_000))
+    assert scan(repo, capsys, monkeypatch, *args)["findings"] == []
+    # The host records the conversation's workspace only after the transcript was last written.
+    host.map("conv-late", repo)
+    assert commands(scan(repo, capsys, monkeypatch, *args)) == {"make late": 1}
 
 
 def test_antigravity_last_conversation_cache_also_scopes(repo, tmp_path, capsys, monkeypatch) -> None:

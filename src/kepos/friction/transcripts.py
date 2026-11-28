@@ -102,6 +102,18 @@ def _display(path: str, workspace: Workspace) -> str:
     return safe_text("~" + path[len(home):] if path.startswith(home + os.sep) else path, 300)
 
 
+def _already_examined(path: str, modified: float, watermark: float | None) -> bool:
+    """Whether an untracked file cannot have changed what an earlier scan learned from it.
+
+    That holds when the file's own content decides its scope. An Antigravity transcript is
+    scoped by prompt history, which may record its workspace after the last write.
+    """
+
+    if watermark is None or antigravity.locate(path) is not None:
+        return False
+    return modified < watermark - MTIME_SLACK_SECONDS
+
+
 class _Scanner:
     def __init__(self, workspace: Workspace, cursor: dict[str, Any], since: float | None) -> None:
         self.workspace = workspace
@@ -134,7 +146,7 @@ class _Scanner:
         except OSError:
             return
         cursor = self.files.get(path)
-        if cursor is None and watermark is not None and status.st_mtime < watermark - MTIME_SLACK_SECONDS:
+        if cursor is None and _already_examined(path, status.st_mtime, watermark):
             return
         if self.since is not None and status.st_mtime < self.since:
             return
@@ -191,7 +203,7 @@ class _Scanner:
                 position = Position(host, shown, str(memo.get("session", "")), first + count, at)
                 for event in events:
                     self.result.observations += tracker.handle(event, position)
-            # A rollout whose opening record is out of scope is never read any further.
+            # Nothing past an out-of-scope rollout's opening record is ever parsed.
             if host == codex.HOST and not memo.get("in_scope"):
                 break
         return consumed, count
