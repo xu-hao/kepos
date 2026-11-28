@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import re
-import tempfile
 import tomllib
 from typing import Any
 
 from kepos.models import KeposError
+from kepos.store import atomic_write
 
 BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
 HEADER = re.compile(r"^\s*\[\[?\s*(?P<name>[^\[\]=]+?)\s*\]\]?\s*(?:#.*)?$")
@@ -106,20 +105,7 @@ def write_tables(path: Path, original: str, prefix: tuple[str, ...], block: str,
     if before != after or written != expected:
         raise KeposError(f"{path}: refusing to write ratchets; could not isolate the [{'.'.join(prefix)}] tables")
     try:
-        _atomic_write(path, updated)
+        atomic_write(path, updated)
     except OSError as exc:
         raise KeposError(f"{path}: cannot write ratchets: {exc}") from exc
     return updated
-
-
-def _atomic_write(path: Path, text: str) -> None:
-    descriptor, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
-            handle.write(text)
-        if path.exists():
-            os.chmod(temp_name, path.stat().st_mode & 0o7777)
-        os.replace(temp_name, path)
-    except BaseException:
-        Path(temp_name).unlink(missing_ok=True)
-        raise

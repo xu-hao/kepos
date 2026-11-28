@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+import itertools
 import json
 from pathlib import Path
 import sqlite3
@@ -14,6 +15,7 @@ import pytest
 
 from conftest import git, init_repo, isolated_env, kepos, kepos_json, run_module, write
 from kepos.cli import main
+from kepos.models import KeposError
 from kepos.queue import SmellQueue, fingerprint
 
 SUMMARY = "JSON envelope emit duplicated across subcommands"
@@ -196,6 +198,10 @@ def test_recurrence_reopens_resolved_but_not_dismissed_smells(tmp_path, capsys, 
 
 
 def test_list_orders_and_filters(tmp_path, capsys, monkeypatch) -> None:
+    # Recency breaks count ties, so give each sighting its own second instead of using the wall clock.
+    ticks = itertools.count()
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr("kepos.queue.utc_now", lambda: start + timedelta(seconds=next(ticks)))
     repo = init_repo(tmp_path / "repo")
     for summary, times in (("once", 1), ("thrice", 3), ("twice", 2)):
         for _ in range(times):
@@ -203,10 +209,10 @@ def test_list_orders_and_filters(tmp_path, capsys, monkeypatch) -> None:
     kepos_json(["queue", "add", "other kind", "--kind", "dead-code"], repo, capsys, monkeypatch)
     payload = listing(repo, capsys, monkeypatch)
     summaries = [i["summary"] for i in payload["items"]]
-    assert summaries[:2] == ["thrice", "twice"] and sorted(summaries[2:]) == ["once", "other kind"]
+    assert summaries == ["thrice", "twice", "other kind", "once"]
     assert payload["counts"] == {"buffered": 2, "ready": 2, "promoted": 0, "resolved": 0, "dismissed": 0}
     assert [i["summary"] for i in listing(repo, capsys, monkeypatch, "--status", "buffered")["items"]] == [
-        "once", "other kind"]
+        "other kind", "once"]
     assert [i["summary"] for i in listing(repo, capsys, monkeypatch, "--kind", "dead-code")["items"]] == [
         "other kind"]
     assert [i["summary"] for i in listing(repo, capsys, monkeypatch, "--limit", "1")["items"]] == ["thrice"]
@@ -427,3 +433,13 @@ def test_concurrent_first_use_never_loses_a_sighting(tmp_path: Path) -> None:
         [final] = _run_workers([(tmp_path, ["queue", "list", "--state-dir", str(state)])], env)
         assert sorted(item["count"] for item in final["items"]) == [3, 3, 3, 3]
         assert not [path.name for path in state.iterdir() if not path.name.startswith("queue.sqlite3")]
+
+
+def test_add_records_several_sightings_at_once(tmp_path: Path) -> None:
+    with SmellQueue(tmp_path / "queue.sqlite3", 3, create=True) as queue:
+        first = queue.add("smell", "duplicated helper", sightings=2).smell
+        assert (first.count, first.status) == (2, "buffered")
+        second = queue.add("smell", "duplicated helper", sightings=4).smell
+        assert (second.count, second.status) == (6, "ready")
+        with pytest.raises(KeposError, match="positive integer"):
+            queue.add("smell", "duplicated helper", sightings=0)

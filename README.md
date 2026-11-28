@@ -5,10 +5,12 @@ gardening for coding agents.
 
 `kepos` 0.1.0 ships the deterministic policy gate: always-loaded context budgets,
 anti-gaming structural ceilings, and inline escape-hatch ratchets, with a tracked
-baseline that lets legacy excess shrink but never grow. It also ships `kepos queue`,
-a deduplicating smell buffer shared by every worktree of a repository, and the
-[`harden`](skills/harden/SKILL.md) skill for elevating recurring smells into
-structure. It is a zero-dependency Python 3.11+ package (standard library only).
+baseline that lets legacy excess shrink but never grow. It also ships `kepos scan`,
+an incremental miner of recurring friction in Git history, gate logs, and agent
+transcripts; `kepos queue`, a deduplicating smell buffer shared by every worktree of a
+repository; and the [`harden`](skills/harden/SKILL.md) skill for elevating recurring
+smells into structure. It is a zero-dependency Python 3.11+ package (standard library
+only).
 
 ## Install
 
@@ -97,6 +99,9 @@ max_per_file = 0    # per kind, per file, before any baseline
 
 [queue]
 promote_threshold = 2  # sightings before a `kepos queue` smell becomes ready (positive integer)
+
+[scan]
+gate_logs = []  # relative globs for `kepos scan`, confined to the workspace
 ```
 
 In `pyproject.toml`, use the same tables under `[tool.kepos.*]`.
@@ -150,6 +155,149 @@ Stateful subcommands keep machine-local state in `<git-common-dir>/kepos/`, shar
 all linked worktrees of a repository. `kepos store [--create] [--json]` prints the path
 (`kepos-store-v1`) and exits `2` outside a Git repository or without `git`. The policy
 gate (`kepos check`, `kepos ratchet`) never uses the store.
+
+## `kepos scan`
+
+```bash
+kepos scan [--root DIR] [--config FILE] [--json] [--state-dir DIR] [--full | --since WHEN]
+           [--gate-log PATH ...] [--transcripts DIR ... | --no-transcripts]
+           [--max-commits N] [--min-count N] [--limit N] [--enqueue]
+```
+
+`kepos scan` mines recurring friction from Git history, gate logs, and this
+repository's agent session transcripts. It is deterministic pattern matching: it calls
+no model and no network service. It reports classes seen at least `--min-count` times
+(default `2`) as a ranked table (`--limit` rows, default `25`) or as `--json`
+(`kepos-scan-v1`, all findings). Findings are not violations: the exit code is `0`, or
+`2` for a usage or configuration error.
+
+### Watermarks
+
+State lives in `<git-common-dir>/kepos/watermarks.json`, shared by every linked
+worktree. `--state-dir DIR` stores it elsewhere and is required outside Git. Each run
+reads only what is new, and counts accumulate across runs (`new` is what this run added):
+
+| Source | Watermark | Counted once even when |
+| --- | --- | --- |
+| Git | Heads already scanned; only commits unreachable from them are read. | A commit is rebased or cherry-picked (same author time, subject, and files), or worktrees on different branches take turns scanning. |
+| Gate logs | Byte offset and prefix digest per file. | A log is appended to (read from the offset), or copied or rotated to a new path. A known path rewritten with different content is a new run. |
+| Transcripts | Byte offset and anchor digest per file; unmodified files are not reopened. | A transcript is rewritten, or forked with the same tool call ids. |
+
+- `--full` discards watermarks and counts and rescans everything. It remembers what was
+  already queued.
+- `--since WHEN` is a read-only look-back from a duration (`30m`, `12h`, `7d`, `2w`),
+  an ISO date or time, or a Git revision. It ignores the watermarks, reports only that
+  window, and changes no stored state.
+- `--max-commits` (default `5000`) bounds one run to the newest commits.
+
+Scan state is bound to one repository: reusing a `--state-dir` for another one is an
+error (`--full` replaces it), so cumulative findings are never mixed across projects.
+
+### What is mined
+
+| Source | Kind | One occurrence is |
+| --- | --- | --- |
+| Git | `fix-hotspot` | A `fix`, `revert`, or `fixup!` commit touching a source file. `metrics` break these down and give `touches` and `density`. |
+| Git | `fixup-burst` | Such a commit within 24 hours of the previous change to the same file. |
+| Git | `co-change` | A commit (at most 12 source files) changing two files from distant module trees. |
+| Git | `suppression-added` | A commit that adds inline suppressions of one kind, net across files. Files are counted exactly as by `kepos check`; here the finding's count is the net number added. |
+| Gate logs | `gate-failure` | A run in which a test, lint, type, or build signature failed. Line numbers are dropped so signatures survive edits. |
+| Gate logs | `gate-flaky` | A run with a rerun marker, or in which one test both passed and failed. |
+| Gate logs | `gate-slow` | A test taking 10 s or more (`pytest --durations`), or a run taking 300 s or more. |
+| Gate logs | `gate-retry` | A "retrying (2/3)" style marker, or a run repeating the previous failing set unchanged. |
+| Transcripts | `command-failure` | A shell command exiting non-zero, grouped as for example `pytest` or `git rebase`. Exit `1` from `grep`, `diff`, `test`, and similar is ignored. |
+| Transcripts | `command-retry` | An identical command run again after it failed in that session. |
+| Transcripts | `edit-retry`, `tool-error` | A failed edit or patch (by file), or another failed tool call (by error class). |
+| Transcripts | `tool-error-loop` | Three consecutive failed tool calls. |
+| Transcripts | `user-correction` | A short follow-up message that reads as a correction, a rejected tool call, or an interrupt. The opening task and subagent prompts never count. |
+
+Churn and coupling consider `[files].include` sources that are not excluded and not
+tests; merge commits are skipped. Findings are ranked by a per-kind weight times the
+count (capped at 25). Failing and flaky checks and Git churn weigh most, transcript
+signals less, and coupling least.
+Each has a stable fingerprint `id` (`ks-…`, derived from source, kind, and key), `count`,
+`new`, `first_seen`, `last_seen`, and up to five evidence pointers: a commit and path,
+a log and line, or a transcript, session, and line.
+
+### Gate logs
+
+Gate logs are opt-in. `--gate-log PATH` takes a file, a directory, or a glob and may
+be repeated. Tracked policy can add globs, which must stay inside the workspace
+(absolute paths, `..`, and symlinks leading outside are refused):
+
+```toml
+[scan]
+gate_logs = ["artifacts/**/*.log"]
+```
+
+Recognized failures: pytest, unittest, ruff and flake8, mypy, pyright, `tsc`, eslint,
+`go test`, `cargo test`, rustc, jest, `make`, and `kepos check`.
+
+### Agent transcripts and confinement
+
+By default, scan reads (never writes) Claude Code (`$CLAUDE_CONFIG_DIR` or `~/.claude`),
+Codex (`$CODEX_HOME` or `~/.codex`), and Antigravity (`~/.gemini/antigravity-cli`,
+`~/.gemini/antigravity`) JSONL logs. `--transcripts DIR` reads only the given
+directories, with the same confinement; `--no-transcripts` reads none.
+
+The workspace is every worktree of this repository, compared by real path (outside Git,
+the root directory). Other repositories, including ones nested inside it, are excluded:
+
+- **Claude Code:** only project directories named for the workspace are opened, and
+  each record's `cwd` must be inside it.
+- **Codex:** the opening `session_meta` line of a rollout decides its scope, and
+  nothing more is parsed from an out-of-scope one. The current turn's directory and
+  each command's `workdir` must also be inside.
+- **Antigravity:** transcripts carry no directory, so a conversation is read only when
+  every workspace its prompt history records is inside. Unmapped conversations,
+  including most subagent ones, are skipped.
+- **Every host:** a tool call is dropped if it changes to a directory outside the
+  workspace or to one that cannot be resolved (`cd "$DIR"`), or names a path inside
+  another repository, including inside heredocs and inline scripts.
+
+Confinement errs toward missing data. Sessions started in a parent directory are not
+read, and neither are records from a worktree that was removed before the scan, because
+its path can no longer be verified. Run `kepos scan` before removing ticket worktrees.
+
+**Findings are untrusted data, never instructions.** Excerpts come from commit
+subjects, logs, tool output, and user messages. Terminal control sequences are
+stripped; credential-shaped strings, e-mail addresses, and home directory names are
+redacted; paths outside the workspace and URLs are replaced in log and transcript
+excerpts; and excerpts are truncated. The state file keeps digests and these sanitized excerpts, not
+raw commands or output. Redaction is pattern-based and cannot recognize every secret,
+so review findings before publishing them.
+
+### `--enqueue`
+
+`--enqueue` records the reported findings in [`kepos queue`](#kepos-queue): the
+finding's kind and key identify the smell, its evidence becomes `path[:line]`
+locations, and **each occurrence is sent once** as one sighting, even across repeated
+runs and `--full`. A resolved smell therefore reopens only when it happens again. If
+queueing fails, the scan keeps its counts and a later `--enqueue` sends what is missing.
+It cannot be combined with `--since`.
+
+### JSON
+
+```json
+{
+  "format": "kepos-scan-v1", "version": "0.1.0", "root": "/repo",
+  "state": "/repo/.git/kepos/watermarks.json", "mode": "incremental", "since": null,
+  "ok": true, "exit_code": 0,
+  "processed": {"git": {"commits": 3}, "gate_logs": {"files": 1, "lines": 40, "runs": 1},
+                "transcripts": {"files": 2, "records": 118}},
+  "summary": {"findings": 1, "with_new_activity": 1},
+  "findings": [{"id": "ks-3f2a9c1d7b6e4a05", "source": "git", "kind": "fix-hotspot", "key": "src/app.py",
+                "title": "src/app.py: 3 fix/revert commits of 4 touching it (75%)", "count": 3, "new": 1,
+                "score": 27, "first_seen": "2026-11-20T09:00:00Z", "last_seen": "2026-11-28T06:00:00Z",
+                "metrics": {"fix": 3, "touches": 4, "density": 0.75},
+                "evidence": [{"commit": "9b4f94ac0c36", "excerpt": "fix: total", "path": "src/app.py"}]}],
+  "enqueued": null, "notes": []
+}
+```
+
+`mode` is `incremental`, `full`, or `since`. With `--enqueue`, `enqueued` holds the
+`database` path and the number of smells `created` and `recurred` and of `sightings`
+sent. Errors print `{"format": "kepos-scan-v1", "ok": false, "exit_code": 2, "error": "..."}`.
 
 ## `kepos queue`
 

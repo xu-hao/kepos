@@ -4,6 +4,21 @@ All notable changes to `kepos` are documented in this file.
 
 ## Unreleased
 
+- `kepos scan` incrementally mines recurring friction without calling a model: Git
+  fix/revert/fixup hotspots, fixup bursts, coupling between distant modules, and added
+  inline suppressions; failing, flaky, slow, and retried checks in opted-in gate logs
+  (`--gate-log`, `[scan].gate_logs`); and failed or retried commands, edit retries,
+  tool-error loops, and user corrections in Claude Code, Codex, and Antigravity
+  transcripts. Findings have stable fingerprints, recurrence counts, and evidence
+  pointers, as a table or `--json` (`kepos-scan-v1`) (`#3`).
+- Watermarks and cumulative counts in `<git-common-dir>/kepos/watermarks.json` (or
+  `--state-dir`) make later scans process only new commits, log bytes, and transcript
+  records; `--full` rebuilds and `--since` is a read-only look-back (`#3`).
+- Transcript reading is confined to the repository's worktrees by real path, drops
+  tool calls that reach outside them, and strips control sequences and redacts
+  credential-shaped text in excerpts (`#3`).
+- `kepos scan --enqueue` records each new occurrence of a reported finding in
+  `kepos queue` exactly once (`#3`).
 - `kepos queue add|list|promote|resolve|gc` buffers out-of-scope smells in a SQLite
   queue at `<git-common-dir>/kepos/queue.sqlite3` (or `--state-dir`) shared by every
   linked worktree, with WAL and `BEGIN IMMEDIATE` writes for concurrent workers,
