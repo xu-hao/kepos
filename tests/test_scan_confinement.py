@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -110,9 +111,16 @@ def test_file_tools_outside_the_repository_are_dropped(repo, tmp_path, capsys, m
     other = init_repo(tmp_path / "work" / "other")
     agent = Claude(repo)
     records = []
-    for name, key in (("Edit", "file_path"), ("Read", "file_path"), ("Grep", "path"), ("NotebookEdit", "notebook_path")):
+    for name, key in (("Edit", "file_path"), ("Read", "file_path"), ("Grep", "path"), ("NotebookEdit", "notebook_path"),
+                      ("mcp__shell__run", "cwd"), ("mcp__exec__run", "workdir")):
         records += agent.tool(name, {key: str(other / LEAK)}, f"{LEAK} not found", error=True)
     jsonl(agent.path(), records)
+    rollout = Codex(repo)
+    jsonl(rollout.path(), [
+        rollout.meta(), rollout.item(type="function_call", name="mcp__exec", call_id="m1",
+                                     arguments=json.dumps({"cwd": str(other)})),
+        rollout.item(type="function_call_output", call_id="m1", output=f"error: {LEAK}"),
+    ])
     payload, everything = scan_all(repo, capsys, monkeypatch)
     assert payload["findings"] == [] and LEAK not in everything
 
@@ -194,6 +202,48 @@ def test_codex_rollouts_are_confined_by_session_turn_and_workdir(repo, tmp_path,
     assert commands(payload) == {"make local": 2, "make scripted": 1}
     assert LEAK not in everything
     assert str(foreign.path()) not in everything and "rollout-foreign" not in everything
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'tools.exec_command({cmd: "make LEAK", "workdir": "OTHER"})',
+        "tools.exec_command({cmd: \"make LEAK\", 'workdir': 'OTHER'})",
+        """tools.exec_command({cmd: "jq 'map({b})' LEAK.json", workdir: "OTHER"})""",
+        """tools.exec_command({cmd: "echo '})' LEAK", yield_time_ms: 1, workdir: "OTHER"})""",
+        """tools.exec_command({cmd: "echo workdir: '.' LEAK", workdir: "OTHER"})""",
+        'tools.exec_command({note: "}", cmd: "make LEAK", workdir: "OTHER"})',
+        'tools.exec_command({...inOtherProject, cmd: "make LEAK"})',
+        'tools.exec_command(args);\nconst unrelated = {cmd: "make LEAK"}',
+        'tools.exec_command({cmd: "make LEAK", workdir: base + "/x"})',
+        'tools.exec_command({cmd: "make LEAK" + suffix})',
+        '// workdir: "."\ntools.exec_command({cmd: "make LEAK", /* workdir: "." */ workdir: "OTHER"})',
+    ],
+    ids=["double-quoted-key", "single-quoted-key", "brace-in-jq", "closer-in-string", "decoy-in-command",
+         "brace-in-field", "spread", "variable-arguments", "computed-workdir", "computed-command", "comment-decoy"],
+)
+def test_codex_wrappers_that_cannot_be_confined_are_dropped(repo, tmp_path, capsys, monkeypatch, call: str) -> None:
+    other = init_repo(tmp_path / "work" / "other")
+    agent = Codex(repo)
+    script = f"await {call.replace('OTHER', str(other)).replace('LEAK', LEAK)};"
+    jsonl(agent.path(), [agent.meta(), *agent.script(script, [(2, f"{LEAK} failed")])])
+    payload, everything = scan_all(repo, capsys, monkeypatch)
+    assert payload["findings"] == [] and LEAK not in everything
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'tools.exec_command({"cmd": "make quoted", "workdir": "."})',
+        'tools.exec_command({\n  cmd: "make quoted",\n  workdir: "docs",\n  yield_time_ms: 100\n})',
+        'tools.exec_command({cmd:"make quoted",max_output_tokens:5})',
+    ],
+    ids=["json-style", "multi-line", "compact"],
+)
+def test_codex_literal_wrapper_arguments_are_read(repo, capsys, monkeypatch, call: str) -> None:
+    agent = Codex(repo)
+    jsonl(agent.path(), [agent.meta(), *agent.script(f"await {call};", [(2, "boom")])])
+    assert commands(scan(repo, capsys, monkeypatch, "--min-count", "1")) == {"make quoted": 1}
 
 
 def test_codex_patches_must_stay_inside(repo, tmp_path, capsys, monkeypatch) -> None:

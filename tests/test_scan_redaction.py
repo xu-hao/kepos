@@ -8,6 +8,7 @@ import time
 import pytest
 
 from conftest import init_repo, kepos, write
+from kepos.friction.codex import _object_fields
 from kepos.friction.gatesignatures import parse_runs
 from kepos.friction.redact import safe_text
 from kepos.friction.signals import error_line
@@ -133,3 +134,11 @@ def test_no_secret_survives_any_scan_output(tmp_path: Path, capsys, monkeypatch)
         assert token not in output and key not in output
         assert "\x1b" not in output and "\\x1b" not in output and "\\u001b" not in output
     assert "<redacted>" in outputs[0]
+
+
+@pytest.mark.parametrize("hostile", ["{" + "/*" * 40000, "{" + '\\"' * 40000, "{cmd:" * 20000, "{`" * 40000],
+                         ids=["comments", "escaped-quotes", "keys", "backticks"])
+def test_hostile_codex_wrappers_are_parsed_in_bounded_time(hostile: str) -> None:
+    started = time.perf_counter()
+    _object_fields(hostile)
+    assert time.perf_counter() - started < 5.0

@@ -12,7 +12,7 @@ from kepos.friction.workspace import Workspace
 
 HOST = "claude"
 EDIT_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
-PATH_INPUTS = ("file_path", "path", "notebook_path")
+PATH_INPUTS = ("file_path", "path", "notebook_path", "cwd", "workdir")
 EXIT_CODE = re.compile(r"^Exit code:? (-?\d+)")
 REFUSED = "The user doesn't want to proceed with this tool use"
 INTERRUPTED = "[Request interrupted by user"

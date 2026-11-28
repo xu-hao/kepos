@@ -18,10 +18,20 @@ from kepos.friction.workspace import Workspace
 HOST = "codex"
 SHELL_TOOLS = frozenset({"exec_command", "shell", "shell_command", "container.exec", "local_shell"})
 IGNORED_TOOLS = frozenset({"write_stdin", "wait", "update_plan"})
-PATH_INPUTS = ("path", "file_path", "workdir")
+PATH_INPUTS = ("path", "file_path", "workdir", "cwd")
 PATCH_TARGET = re.compile(r"(?m)^\*\*\* (?:Update|Add|Delete) File: (.+?)\s*$|^\*\*\* Move to: (.+?)\s*$")
 WRAPPED_CALL = re.compile(r"tools\.exec_command\(")
-LITERAL = r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)"""
+LITERAL = r"""(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)"""
+FIELD_NAME = r"""(?:"(?:cmd|workdir)"|'(?:cmd|workdir)'|(?<![\w$.])(?:cmd|workdir))"""
+# Strings and comments are consumed whole, so nothing inside them is mistaken for syntax.
+JS_TOKEN = re.compile(
+    rf"(?P<key>{FIELD_NAME})\s*:\s*(?P<value>{LITERAL}(?=\s*(?:[,}}]|/[/*])))?"
+    rf"|(?P<skipped>{LITERAL}|//[^\n]*|/\*(?:[^*]|\*(?!/))*(?:\*/|\Z))"
+    r"|(?<=[{,])\s*(?P<short>cmd|workdir)(?=\s*[,}])"
+    r"|(?P<spread>\.\.\.)"
+    r"|(?P<brace>[{}])"
+)
+MAX_OBJECT = 20000
 INJECTED = ("<", "# AGENTS.md", "# Context from")
 MAX_WRAPPERS = 50
 
@@ -35,19 +45,38 @@ def discover(base: str, workspace: Workspace) -> Iterator[str]:
             yield from (os.path.join(directory, f) for f in sorted(files) if f.endswith(".jsonl"))
 
 
-def _field(segment: str, name: str) -> tuple[bool, str | None]:
-    """Return ``(present, value)`` for a JavaScript object field; non-literals have no value."""
+def _literal_value(raw: str | None) -> str | None:
+    if raw is None or raw.startswith("`") and "${" in raw:
+        return None
+    return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m[1], m[1]), raw[1:-1])
 
-    if not re.search(rf"[{{,\s]{name}\s*[:,}}]|^\s*\{{\s*{name}\b", segment):
-        return False, None
-    found = re.search(rf"\b{name}[\"']?\s*:\s*{LITERAL}", segment)
-    if not found:
-        return True, None
-    raw = found[1]
-    if raw.startswith("`") and "${" in raw:
-        return True, None
-    body = raw[1:-1]
-    return True, re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m[1], m[1]), body)
+
+def _object_fields(source: str) -> dict[str, str | None]:
+    """Read ``cmd`` and ``workdir`` from the object literal that opens ``source``.
+
+    A present field is ``None`` when its value cannot be known: computed, shorthand,
+    repeated with different values, or (for ``workdir``) possibly supplied by a spread.
+    An argument that is not an object literal yields no fields at all.
+    """
+
+    fields: dict[str, str | None] = {}
+    if not source.lstrip().startswith("{"):
+        return fields
+    depth, spread = 0, False
+    for token in JS_TOKEN.finditer(source[:MAX_OBJECT]):
+        if token["brace"]:
+            depth += 1 if token["brace"] == "{" else -1
+            if depth == 0:
+                break
+        elif token["spread"]:
+            spread = True
+        elif depth == 1 and (token["key"] or token["short"]):
+            name = (token["key"] or token["short"]).strip("\"'")
+            value = _literal_value(token["value"])
+            fields[name] = value if fields.get(name, value) == value else None
+    if spread:
+        fields["workdir"] = None
+    return fields
 
 
 def _shell_call(ident: str, command: Any, workdir: Any, cwd: str, workspace: Workspace) -> ToolCall | None:
@@ -83,11 +112,10 @@ def _wrapper_calls(ident: str, script: str, memo: dict[str, Any], workspace: Wor
     slots: list[str | None] = []
     calls: list[ToolCall] = []
     for index, segment in enumerate(WRAPPED_CALL.split(script)[1:]):
-        segment = segment[: segment.find("})") + 1] if "})" in segment else segment
-        command = _field(segment, "cmd")[1]
-        has_workdir, workdir = _field(segment, "workdir")
+        fields = _object_fields(segment)
+        command, workdir = fields.get("cmd"), fields.get("workdir")
         call = None
-        if command is not None and (workdir is not None or not has_workdir):
+        if command is not None and (workdir is not None or "workdir" not in fields):
             call = _shell_call(f"{ident}#{index}", command, workdir, memo["cwd"], workspace)
         slots.append(call.call_id if call else None)
         if call:
