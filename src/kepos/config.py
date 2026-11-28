@@ -1,0 +1,248 @@
+"""Discover, load, and validate tracked kepos policy (``kepos.toml`` or ``[tool.kepos]``)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+import tomllib
+from typing import Any
+
+from kepos.models import CATEGORIES, CATEGORY_METRICS, SUPPRESSION_KINDS, Baseline, KeposError
+
+KEPOS_TOML = "kepos.toml"
+PYPROJECT_TOML = "pyproject.toml"
+
+DEFAULT_SOURCE_PATTERNS = (
+    "*.py", "*.pyi", "*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx", "*.go", "*.rs",
+    "*.java", "*.kt", "*.rb", "*.php", "*.c", "*.h", "*.cc", "*.cpp", "*.hpp", "*.cs",
+    "*.swift", "*.scala", "*.sh", "*.bash", "*.lua",
+)
+
+# Section name -> key -> (kind, default). kind is one of "limit", "patterns", "bool", "kinds".
+SCHEMA: dict[str, dict[str, tuple[str, Any]]] = {
+    "context": {
+        "files": ("patterns", ("AGENTS.md", "CLAUDE.md", "GEMINI.md", "SKILL.md")),
+        "max_lines": ("limit", 200),
+        "max_bytes": ("limit", 16384),
+    },
+    "files": {
+        "include": ("patterns", DEFAULT_SOURCE_PATTERNS),
+        "exclude": ("patterns", ()),
+        "max_lines": ("limit", 600),
+        "max_bytes": ("limit", 32768),
+    },
+    "python": {
+        "max_function_lines": ("limit", 80),
+        "max_branches": ("limit", 15),
+        "max_module_symbols": ("limit", 40),
+        "max_class_symbols": ("limit", 30),
+    },
+    "split_names": {
+        "enabled": ("bool", True),
+        "allow": ("patterns", ()),
+    },
+    "suppressions": {
+        "kinds": ("kinds", SUPPRESSION_KINDS),
+        "max_per_file": ("limit", 0),
+    },
+}
+
+RATCHETS_SECTION = "ratchets"
+
+
+@dataclass
+class Config:
+    """Validated policy plus the tracked baseline."""
+
+    values: dict[str, dict[str, Any]]
+    baseline: Baseline = field(default_factory=Baseline)
+    source: Path | None = None
+    source_kind: str | None = None
+
+    def get(self, section: str, key: str) -> Any:
+        return self.values[section][key]
+
+    def ceiling(self, category: str, metric: str, key: str) -> int | None:
+        """Return the configured ceiling for a measurement, or ``None`` if disabled."""
+
+        if category in ("context", "files"):
+            return self.get(category, f"max_{metric}")
+        if category == "functions":
+            return self.get("python", "max_function_lines" if metric == "lines" else "max_branches")
+        if category == "symbols":
+            return self.get("python", "max_class_symbols" if "::" in key else "max_module_symbols")
+        if metric not in self.get("suppressions", "kinds"):
+            return None
+        return self.get("suppressions", "max_per_file")
+
+    @property
+    def ratchets_prefix(self) -> tuple[str, ...]:
+        if self.source_kind == PYPROJECT_TOML:
+            return ("tool", "kepos", RATCHETS_SECTION)
+        return (RATCHETS_SECTION,)
+
+
+def default_values() -> dict[str, dict[str, Any]]:
+    return {section: {key: default for key, (_, default) in keys.items()} for section, keys in SCHEMA.items()}
+
+
+def _read_toml(path: Path) -> dict[str, Any]:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise KeposError(f"{path}: invalid TOML: {exc}") from exc
+    except (OSError, UnicodeDecodeError) as exc:
+        raise KeposError(f"{path}: cannot read: {exc}") from exc
+
+
+def _pyproject_table(path: Path) -> dict[str, Any] | None:
+    data = _read_toml(path)
+    tool = data.get("tool")
+    if not isinstance(tool, dict) or "kepos" not in tool:
+        return None
+    table = tool["kepos"]
+    if not isinstance(table, dict):
+        raise KeposError(f"{path}: [tool.kepos] must be a table")
+    return table
+
+
+def find_policy(directory: Path) -> tuple[Path, str, dict[str, Any]] | None:
+    """Return the policy file, its kind, and its table for one directory, if any."""
+
+    kepos_toml = directory / KEPOS_TOML
+    if kepos_toml.is_file():
+        return kepos_toml, KEPOS_TOML, _read_toml(kepos_toml)
+    pyproject = directory / PYPROJECT_TOML
+    if pyproject.is_file():
+        table = _pyproject_table(pyproject)
+        if table is not None:
+            return pyproject, PYPROJECT_TOML, table
+    return None
+
+
+def discover_root(start: Path) -> Path:
+    """Walk upward from ``start`` to the nearest directory holding kepos policy."""
+
+    start = start.resolve()
+    for directory in (start, *start.parents):
+        if (directory / KEPOS_TOML).is_file():
+            return directory
+        pyproject = directory / PYPROJECT_TOML
+        if pyproject.is_file() and _pyproject_table(pyproject) is not None:
+            return directory
+    return start
+
+
+def _validate_value(where: str, kind: str, value: Any) -> Any:
+    if kind == "limit":
+        if value is False:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise KeposError(f"{where} must be a non-negative integer or false")
+        return value
+    if kind == "bool":
+        if not isinstance(value, bool):
+            raise KeposError(f"{where} must be true or false")
+        return value
+    if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+        raise KeposError(f"{where} must be an array of non-empty strings")
+    if kind == "kinds":
+        unknown = sorted(set(value) - set(SUPPRESSION_KINDS))
+        if unknown:
+            raise KeposError(f"{where}: unknown suppression kinds {unknown}; known: {list(SUPPRESSION_KINDS)}")
+    return tuple(value)
+
+
+def parse_policy(table: dict[str, Any], label: str) -> dict[str, dict[str, Any]]:
+    """Validate a policy table and merge it over the defaults."""
+
+    values = default_values()
+    for section, body in table.items():
+        if section == RATCHETS_SECTION:
+            continue
+        if section not in SCHEMA:
+            raise KeposError(f"{label}: unknown section [{section}]; known: {sorted([*SCHEMA, RATCHETS_SECTION])}")
+        if not isinstance(body, dict):
+            raise KeposError(f"{label}: [{section}] must be a table")
+        for key, value in body.items():
+            if key not in SCHEMA[section]:
+                raise KeposError(f"{label}: unknown key {section}.{key}; known: {sorted(SCHEMA[section])}")
+            values[section][key] = _validate_value(f"{label}: {section}.{key}", SCHEMA[section][key][0], value)
+    return values
+
+
+def _parse_entries(label: str, category: str, body: Any) -> dict[tuple[str, str, str], int]:
+    if not isinstance(body, dict):
+        raise KeposError(f"{label}: ratchets.{category} must be a table")
+    entries: dict[tuple[str, str, str], int] = {}
+    allowed = CATEGORY_METRICS[category]
+    for key, metrics in body.items():
+        if not isinstance(metrics, dict) or not metrics:
+            raise KeposError(f"{label}: ratchets.{category}.{key!r} must be a non-empty table of metrics")
+        for metric, value in metrics.items():
+            if metric not in allowed:
+                raise KeposError(f"{label}: ratchets.{category}.{key!r}: unknown metric {metric!r}; known: {list(allowed)}")
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise KeposError(f"{label}: ratchets.{category}.{key!r}.{metric} must be a non-negative integer")
+            entries[(category, key, metric)] = value
+    return entries
+
+
+def _parse_increases(label: str, value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise KeposError(f"{label}: ratchets.increases must be an array of tables")
+    for item in value:
+        if not isinstance(item, dict) or not all(
+            isinstance(v, (str, int)) and not isinstance(v, bool) for v in item.values()
+        ):
+            raise KeposError(f"{label}: ratchets.increases entries must be tables of strings and integers")
+    return [dict(item) for item in value]
+
+
+def parse_baseline(table: Any, label: str) -> Baseline:
+    """Validate the tracked ``[ratchets]`` baseline table."""
+
+    if table is None:
+        return Baseline()
+    if not isinstance(table, dict):
+        raise KeposError(f"{label}: [ratchets] must be a table")
+    baseline = Baseline()
+    for name, body in table.items():
+        if name in CATEGORIES:
+            baseline.entries.update(_parse_entries(label, name, body))
+        elif name == "split_names":
+            if not isinstance(body, list) or not all(isinstance(item, str) for item in body):
+                raise KeposError(f"{label}: ratchets.split_names must be an array of strings")
+            baseline.split_names = frozenset(body)
+        elif name == "increases":
+            baseline.increases = _parse_increases(label, body)
+        else:
+            raise KeposError(f"{label}: unknown ratchets key {name!r}")
+    return baseline
+
+
+def load_config(root: Path, config_path: Path | None = None) -> Config:
+    """Load policy for ``root`` (or an explicit file), falling back to defaults."""
+
+    if config_path is not None:
+        if not config_path.is_file():
+            raise KeposError(f"config file not found: {config_path}")
+        if config_path.name == PYPROJECT_TOML:
+            table = _pyproject_table(config_path)
+            if table is None:
+                raise KeposError(f"{config_path}: no [tool.kepos] table")
+            found = (config_path, PYPROJECT_TOML, table)
+        else:
+            found = (config_path, KEPOS_TOML, _read_toml(config_path))
+    else:
+        found = find_policy(root)
+    if found is None:
+        return Config(values=parse_policy({}, "defaults"))
+    path, kind, table = found
+    label = str(path.name)
+    return Config(
+        values=parse_policy(table, label),
+        baseline=parse_baseline(table.get(RATCHETS_SECTION), label),
+        source=path,
+        source_kind=kind,
+    )

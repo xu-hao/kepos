@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kepos"
+dynamic = ["version"]
+description = "Context budgets, anti-gaming structural ceilings, and escape-hatch ratchets for coding agents."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = []
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "build"]
+dev = ["pytest>=8", "build"]
+
+[project.scripts]
+kepos = "kepos.cli:main"
+
+[project.urls]
+Repository = "https://github.com/xu-hao/kepos"
+Issues = "https://github.com/xu-hao/kepos/issues"
+Changelog = "https://github.com/xu-hao/kepos/blob/main/CHANGELOG.md"
+
+[tool.setuptools.dynamic]
+version = {attr = "kepos.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

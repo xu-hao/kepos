@@ -1,0 +1,24 @@
+# kepos policy for this repository (dogfooded by `scripts/check`).
+# `kepos check` reads this file directly from the workspace tree; it never needs `.git`.
+
+[context]
+files = ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "SKILL.md"]
+max_lines = 200
+max_bytes = 16384
+
+[files]
+exclude = []
+max_lines = 600
+max_bytes = 32768
+
+[python]
+max_function_lines = 80
+max_branches = 15
+max_module_symbols = 40
+max_class_symbols = 30
+
+[split_names]
+enabled = true
+
+[suppressions]
+max_per_file = 0
