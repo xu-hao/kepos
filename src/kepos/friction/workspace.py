@@ -76,7 +76,9 @@ class Workspace:
         """Whether ``path`` is in this repository and not in another one nested inside it."""
 
         real = self.resolve(path, base)
-        root = None if real is None else self._root_of(real)
+        if real is None:
+            return False
+        root = self._root_of(real)
         if root is None:
             return False
         while real != root:
@@ -87,10 +89,11 @@ class Workspace:
         return True
 
     def relative(self, path: str, base: str | None = None) -> str | None:
-        if not self.contains(path, base):
-            return None
         real = self.resolve(path, base)
-        return os.path.relpath(real, self._root_of(real)).replace(os.sep, "/")
+        if real is None or not self.contains(path, base):
+            return None
+        root = self._root_of(real)
+        return None if root is None else os.path.relpath(real, root).replace(os.sep, "/")
 
     def in_foreign_repository(self, real: str) -> bool:
         """Whether ``real`` lies inside some other Git repository."""

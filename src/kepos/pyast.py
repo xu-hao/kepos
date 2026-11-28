@@ -10,6 +10,7 @@ from kepos.models import Measurement
 BRANCH_NODES = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.TryStar, ast.Match, ast.IfExp)
 SCOPE_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
+ScopeNode = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
 
 
 def branch_count(node: ast.AST) -> int:
@@ -49,10 +50,11 @@ def _statement_names(statement: ast.stmt) -> Iterator[str]:
         yield from _target_names(statement.target)
 
 
-def _literal_all(body: list[ast.stmt]) -> list[str] | None:
+def _literal_all(body: list[ast.stmt]) -> list[object] | None:
     for statement in body:
-        targets = statement.targets if isinstance(statement, ast.Assign) else []
-        if any(isinstance(t, ast.Name) and t.id == "__all__" for t in targets):
+        if not isinstance(statement, ast.Assign):
+            continue
+        if any(isinstance(t, ast.Name) and t.id == "__all__" for t in statement.targets):
             if isinstance(statement.value, (ast.List, ast.Tuple)):
                 return [e.value for e in statement.value.elts if isinstance(e, ast.Constant)]
     return None
@@ -75,7 +77,7 @@ def class_symbols(node: ast.ClassDef) -> int:
     return len({name for name in names if not (name.startswith("__") and name.endswith("__"))})
 
 
-def _walk_scopes(body: list[ast.stmt], prefix: str) -> Iterator[tuple[str, ast.AST]]:
+def _walk_scopes(body: list[ast.stmt], prefix: str) -> Iterator[tuple[str, ScopeNode]]:
     for statement in body:
         if isinstance(statement, SCOPE_NODES):
             qualname = f"{prefix}{statement.name}"

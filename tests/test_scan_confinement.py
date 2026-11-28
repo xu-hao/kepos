@@ -323,8 +323,8 @@ def test_explicit_transcript_directories_are_still_confined(repo, tmp_path, caps
     export = tmp_path / "export"
     for agent, name in ((Claude(repo), "claude"), (Claude(other, session="x"), f"{LEAK}-claude")):
         jsonl(export / "claude" / f"{agent.session}.jsonl", agent.bash(f"make {name}", 2))
-    for agent, name in ((Codex(repo), "codex"), (Codex(other, session="y"), f"{LEAK}-codex")):
-        jsonl(export / "codex" / f"{agent.session}.jsonl", [agent.meta(), *agent.shell(f"make {name}", 2)])
+    for rollout, name in ((Codex(repo), "codex"), (Codex(other, session="y"), f"{LEAK}-codex")):
+        jsonl(export / "codex" / f"{rollout.session}.jsonl", [rollout.meta(), *rollout.shell(f"make {name}", 2)])
     host = Antigravity(export / "agy")
     host.map("conv-a", repo)
     jsonl(host.path("conv-a"), host.command("make agy", 2))

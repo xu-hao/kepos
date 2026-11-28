@@ -20,7 +20,9 @@ from kepos.store import atomic_write
 try:
     import fcntl
 except ImportError:  # pragma: no cover - non-POSIX hosts run without cross-process locking
-    fcntl = None
+    HAS_FCNTL = False
+else:
+    HAS_FCNTL = True
 
 STATE_FORMAT = "kepos-scan-state-v1"
 STATE_FILE = "watermarks.json"
@@ -100,6 +102,6 @@ def locked(directory: Path) -> Iterator[None]:
     except OSError as exc:
         raise KeposError(f"cannot use state directory {directory}: {exc}") from exc
     with handle:
-        if fcntl is not None:
+        if HAS_FCNTL:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         yield

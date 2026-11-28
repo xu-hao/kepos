@@ -85,12 +85,12 @@ def _shell_call(ident: str, command: Any, workdir: Any, cwd: str, workspace: Wor
         command = command[2] if wrapped else shlex.join(command)
     if not isinstance(command, str):
         return None
-    directory = cwd
+    directory: str | None = cwd
     if workdir:
         if not isinstance(workdir, str) or not workspace.contains(workdir, cwd):
             return None
         directory = workspace.resolve(workdir, cwd)
-    if workspace.command_leaves(command, directory):
+    if directory is None or workspace.command_leaves(command, directory):
         return None
     return ToolCall(ident, ident, "shell", "shell", command=command)
 
@@ -173,7 +173,7 @@ def _wrapper_results(wrapper: dict[str, Any], ident: str, output: Any) -> list[E
     slots, results = wrapper["slots"], command_results(output)
     found: list[Event] = []
     if len(slots) == len(results):
-        found = [_command_event(slot, result) for slot, result in zip(slots, results) if slot]
+        found = [_command_event(slot, result) for slot, result in zip(slots, results, strict=True) if slot]
     elif len(slots) == 1 and slots[0] and results:
         found = [_command_event(slots[0], results[-1])]
     if wrapper["patch"]:
