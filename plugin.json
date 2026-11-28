@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "kepos",
+  "version": "0.1.0",
+  "description": "Context budgets, structural and escape-hatch ratchets, friction scanning, and a shared smell queue for coding agents, with the harden and prune skills.",
+  "author": {
+    "name": "kepos contributors"
+  },
+  "repository": "https://github.com/xu-hao/kepos",
+  "license": "MIT"
+}
