@@ -37,6 +37,15 @@ def scan(repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.Mon
     return payload
 
 
+def queued(repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+           *args: str) -> dict[tuple[str, str], dict[str, Any]]:
+    """Return every smell in ``kepos queue`` keyed by ``(kind, key)``."""
+
+    code, payload = kepos_json(["queue", "list", "--all", *args], repo, capsys, monkeypatch)
+    assert code == 0, payload
+    return {(item["kind"], item["key"]): item for item in payload["items"]}
+
+
 def by_kind(payload: dict[str, Any], kind: str) -> dict[str, dict[str, Any]]:
     return {item["key"]: item for item in payload["findings"] if item["kind"] == kind}
 

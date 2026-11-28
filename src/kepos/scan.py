@@ -10,7 +10,8 @@ from typing import Any
 from kepos import __version__
 from kepos.config import Config, load_config
 from kepos.friction.clock import iso, parse_window
-from kepos.friction.findings import build_findings, enqueue
+from kepos.friction.enqueue import enqueue_findings
+from kepos.friction.findings import build_findings
 from kepos.friction.gatelog import mine_gate_logs, resolve_logs
 from kepos.friction.githistory import mine_history
 from kepos.friction.gitio import git_output, run_git
@@ -18,6 +19,7 @@ from kepos.friction.state import STATE_FILE, ScanState, load_state, locked, save
 from kepos.friction.transcripts import mine_transcripts
 from kepos.friction.workspace import Workspace, discover_workspace
 from kepos.models import EXIT_OK, SCAN_FORMAT, KeposError
+from kepos.queue import QUEUE_FILENAME
 from kepos.store import resolve_kepos_store
 
 DEFAULT_MAX_COMMITS = 5000
@@ -130,6 +132,8 @@ class _Run:
 def _validate(options: ScanOptions) -> None:
     if options.full and options.since is not None:
         raise KeposError("--full and --since cannot be combined")
+    if options.enqueue and options.since is not None:
+        raise KeposError("--since is a read-only look-back; it cannot be combined with --enqueue")
     if options.min_count < 1 or options.max_commits < 1:
         raise KeposError("--min-count and --max-commits must be at least 1")
 
@@ -158,12 +162,20 @@ def run_scan(options: ScanOptions) -> ScanReport:
         run.transcripts()
         state.ledger.prune()
         report.findings = build_findings(state.ledger, options.min_count, state.git.get("files", {}))
-        # Queue before committing watermarks: if queueing fails, the next scan sees this activity again.
-        if options.enqueue:
-            report.enqueued = enqueue(directory, report.findings, window=window is not None)
         if window is None:
             save_state(directory, state, iso(now))
+        # Counts are committed first: if queueing fails, the unsent occurrences are retried later.
+        if options.enqueue:
+            _enqueue(directory, state, config, report, iso(now))
     return report
+
+
+def _enqueue(directory: Path, state: ScanState, config: Config, report: ScanReport, updated_at: str) -> None:
+    try:
+        report.enqueued = enqueue_findings(directory / QUEUE_FILENAME, report.findings, state.ledger,
+                                           state.queued, config.get("queue", "promote_threshold"))
+    finally:
+        save_state(directory, state, updated_at)
 
 
 def report_json(report: ScanReport) -> dict[str, Any]:

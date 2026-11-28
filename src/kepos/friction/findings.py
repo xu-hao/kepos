@@ -1,19 +1,12 @@
-"""Render ledger clusters as ``kepos-scan-v1`` findings, a terminal table, and queue records."""
+"""Render ledger clusters as ``kepos-scan-v1`` findings and a terminal table."""
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Any
 
 from kepos.friction.ledger import Ledger, score
 from kepos.friction.redact import safe_text
-from kepos.friction.state import locked
-from kepos.models import SCAN_FORMAT, KeposError
-from kepos.store import atomic_write
 
-QUEUE_FILE = "findings.jsonl"
-QUEUE_LOCK = "findings.lock"
 TITLE_WIDTH = 78
 
 TITLES = {
@@ -80,52 +73,3 @@ def table(findings: list[dict[str, Any]], limit: int) -> list[str]:
     if len(findings) > limit:
         lines.append(f"… {len(findings) - limit} more (use --limit or --json)")
     return lines
-
-
-def _merge(old: dict[str, Any], record: dict[str, Any], window: bool) -> dict[str, Any]:
-    """Refresh scan-owned fields, keeping the status and anything another tool added."""
-
-    merged = {**old, **record, "status": old.get("status", record["status"])}
-    if window:
-        # A look-back window sees only part of the history, so it must never shrink a record.
-        merged["count"] = max(old.get("count", 0), record["count"])
-        merged["first_seen"] = min(filter(None, (old.get("first_seen"), record["first_seen"])), default=None)
-        merged["last_seen"] = max(filter(None, (old.get("last_seen"), record["last_seen"])), default=None)
-    return merged
-
-
-def _parse(line: str) -> dict[str, Any] | None:
-    try:
-        value = json.loads(line)
-    except ValueError:
-        return None
-    return value if isinstance(value, dict) and isinstance(value.get("id"), str) else None
-
-
-def enqueue(directory: Path, findings: list[dict[str, Any]], *, window: bool = False) -> dict[str, Any]:
-    """Upsert findings by fingerprint into ``findings.jsonl``; unrelated lines are preserved."""
-
-    path = directory / QUEUE_FILE
-    records = {
-        item["id"]: {"format": SCAN_FORMAT, "origin": "scan", "status": "open",
-                     **{k: v for k, v in item.items() if k != "new"}}
-        for item in findings
-    }
-    added, updated, output = len(records), 0, []
-    with locked(directory, QUEUE_LOCK):
-        try:
-            existing = path.read_text(encoding="utf-8").split("\n") if path.exists() else []
-            for line in filter(str.strip, existing):
-                old = _parse(line)
-                record = records.pop(old["id"], None) if old else None
-                if record is None:
-                    output.append(line)
-                    continue
-                merged = _merge(old, record, window)
-                added, updated = added - 1, updated + (merged != old)
-                output.append(json.dumps(merged, sort_keys=True))
-            output += [json.dumps(record, sort_keys=True) for record in records.values()]
-            atomic_write(path, "".join(f"{line}\n" for line in output))
-        except (OSError, UnicodeDecodeError) as exc:
-            raise KeposError(f"{path}: cannot update the findings queue: {exc}") from exc
-    return {"path": str(path), "added": added, "updated": updated}

@@ -21,7 +21,7 @@ MODULES = (
     "queue.py", "queue_cli.py", "ratchet.py", "scan.py", "store.py", "suppressions.py", "tomlwrite.py", "tree.py",
     *(f"friction/{name}.py" for name in (
         "__init__", "antigravity", "claude", "clock", "codex", "codexresults", "commands", "diffmarks",
-        "findings", "gatelog", "gatesignatures", "githistory", "gitio", "ledger", "redact", "signals", "state",
+        "enqueue", "findings", "gatelog", "gatesignatures", "githistory", "gitio", "ledger", "redact", "signals", "state",
         "transcripts", "workspace",
     )),
 )

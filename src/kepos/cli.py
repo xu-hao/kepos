@@ -50,7 +50,7 @@ def _add_scan(commands: argparse._SubParsersAction) -> None:
                       help=f"Recurrences needed to report a finding (default: {DEFAULT_MIN_COUNT}).")
     scan.add_argument("--limit", type=int, default=25, help="Rows in the terminal table (default: 25).")
     scan.add_argument("--enqueue", action="store_true",
-                      help="Upsert reported findings into findings.jsonl in the state directory.")
+                      help="Record new occurrences of reported findings in the shared `kepos queue`.")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -168,7 +168,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
     print(f"kepos scan ({report.mode}): processed {describe_processed(report)}; "
           f"{len(report.findings)} recurring finding(s) with count >= {args.min_count}")
     if report.enqueued:
-        print("enqueued: {added} added, {updated} updated in {path}".format(**report.enqueued))
+        print("enqueued: {sightings} new sighting(s) ({created} new and {recurred} recurring smell(s)) "
+              "into {database}".format(**report.enqueued))
     if report.mode == "since":
         print("watermarks unchanged (--since is a read-only look-back)")
     else:

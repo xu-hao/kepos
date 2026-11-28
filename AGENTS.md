@@ -10,7 +10,7 @@ always-loaded context budget on it. User-facing behavior is documented in
   resolve `<git-common-dir>/kepos/` through `kepos.store.resolve_kepos_store`.
 - Preserve the exit-code contract (`0` clean, `1` violation, `2` usage/config error)
   and the versioned JSON formats (`kepos-check-v1`, `kepos-ratchet-v1`, `kepos-store-v1`,
-  `kepos-queue-v1`).
+  `kepos-queue-v1`, `kepos-scan-v1`).
 - This repository dogfoods its own policy: `scripts/check` runs `kepos check`. Shrink
   or split code cohesively instead of raising `[ratchets]`; never add `*_part2`-style
   modules or inline suppressions to pass the gate.

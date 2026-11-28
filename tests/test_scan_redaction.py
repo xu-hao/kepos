@@ -12,9 +12,10 @@ from kepos.friction.gatesignatures import parse_runs
 from kepos.friction.redact import safe_text
 from kepos.friction.signals import error_line
 from kepos.friction.workspace import Workspace
-from scan_fixtures import Claude, commit, jsonl, scan
+from scan_fixtures import Claude, commit, jsonl, queued, scan
 
 # Assembled at runtime so no credential-shaped literal is committed.
+PEM = "PRIVATE " + "KEY"
 SECRETS = {
     "aws": "AKIA" + "Q7XJ2MZP4NRT8WKD",
     "github": "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6",
@@ -45,8 +46,8 @@ def test_token_shapes_are_redacted(name: str) -> None:
         ("tool --api-key=zzz999yyy", "zzz999yyy"),
         ("curl -u admin:hunter2horse https://x", "hunter2horse"),
         ("git clone https://user:hunter2horse@example.com/r.git", "hunter2horse"),
-        ("-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----", "MIIEow"),
-        ("-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk", "b3BlbnNz"),
+        (f"-----BEGIN RSA {PEM}-----\nMIIEowIBAAKCAQEA\n-----END RSA {PEM}-----", "MIIEow"),
+        (f"-----BEGIN OPENSSH {PEM}-----\nb3BlbnNzaC1rZXk", "b3BlbnNz"),
         ("mail someone.private@corp.example now", "someone.private"),
         ("open /home/someuser/notes", "someuser"),
         ("open /Users/someuser/notes", "someuser"),
@@ -122,7 +123,11 @@ def test_no_secret_survives_any_scan_output(tmp_path: Path, capsys, monkeypatch)
     payload = scan(repo, capsys, monkeypatch, *args)
     _, table, _ = kepos(["scan", *args, "--full", "--limit", "100"], repo, capsys, monkeypatch)
     store = repo / ".git" / "kepos"
-    outputs = [str(payload), table, (store / "watermarks.json").read_text(), (store / "findings.jsonl").read_text()]
+    smells = queued(repo, capsys, monkeypatch)
+    assert len(smells) >= len(payload["findings"]) > 0
+    database = "".join(path.read_bytes().decode("latin-1") for path in store.glob("queue.sqlite3*"))
+    assert token not in database and key not in database
+    outputs = [str(payload), table, (store / "watermarks.json").read_text(), str(smells)]
     assert {item["source"] for item in payload["findings"]} == {"git", "gate", "transcript"}
     for output in outputs:
         assert token not in output and key not in output

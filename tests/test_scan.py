@@ -11,7 +11,7 @@ import sys
 import pytest
 
 from conftest import git, init_repo, isolated_env, kepos, run_module, write
-from scan_fixtures import Claude, by_kind, commit, counts, jsonl, scan
+from scan_fixtures import Claude, by_kind, commit, counts, jsonl, queued, scan
 
 FAILED = "FAILED tests/test_app.py::test_total - AssertionError: 1 != 2\n"
 HOTSPOT = ("fix-hotspot", "src/app.py")
@@ -180,7 +180,7 @@ def test_repository_without_commits(tmp_path, capsys, monkeypatch) -> None:
     assert payload["findings"] == [] and "git: no commits yet" in payload["notes"]
 
 
-def test_concurrent_scans_count_each_occurrence_once(world, tmp_path: Path) -> None:
+def test_concurrent_scans_count_each_occurrence_once(world, tmp_path: Path, capsys, monkeypatch) -> None:
     repo, log, _ = world
     env = {**isolated_env(tmp_path, with_git=True), "HOME": os.environ["HOME"]}
     command = [sys.executable, "-m", "kepos", "scan", "--json", "--enqueue", "--gate-log", str(log), "--min-count", "1"]
@@ -197,8 +197,9 @@ def test_concurrent_scans_count_each_occurrence_once(world, tmp_path: Path) -> N
     assert sorted(p["processed"]["git"]["commits"] for p in payloads) == [0, 0, 0, 4]
     assert all(counts(p) == counts(payloads[0]) for p in payloads)
     assert counts(payloads[0])[HOTSPOT] == 2 and counts(payloads[0])[COMMAND] == 2
-    stored = [json.loads(line)["id"] for line in _queue(repo)]
-    assert len(stored) == len(set(stored)) == len(payloads[0]["findings"])
+    assert sum(p["enqueued"]["sightings"] for p in payloads) == sum(f["count"] for f in payloads[0]["findings"])
+    smells = queued(repo, capsys, monkeypatch)
+    assert {key: item["count"] for key, item in smells.items()} == counts(payloads[0])
 
 
 def test_outside_git_requires_a_state_dir(tmp_path, capsys, monkeypatch) -> None:
@@ -295,45 +296,123 @@ def test_terminal_table_shows_ids_counts_and_evidence(world, capsys, monkeypatch
     assert "processed 4 commit(s)" in out and "watermarks: " in out
 
 
-def _queue(repo: Path) -> list[str]:
-    return (repo / ".git" / "kepos" / "findings.jsonl").read_text().splitlines()
-
-
 def test_queue_is_untouched_without_enqueue(world, capsys, monkeypatch) -> None:
     repo, _, _ = world
-    scan(repo, capsys, monkeypatch)
-    assert not (repo / ".git" / "kepos" / "findings.jsonl").exists()
+    assert scan(repo, capsys, monkeypatch)["enqueued"] is None
+    assert not (repo / ".git" / "kepos" / "queue.sqlite3").exists()
 
 
-def test_enqueue_upserts_by_fingerprint_and_keeps_foreign_lines(world, capsys, monkeypatch) -> None:
+def test_enqueue_records_findings_in_kepos_queue(world, capsys, monkeypatch) -> None:
+    repo, log, _ = world
+    with log.open("a", encoding="utf-8") as handle:
+        handle.write("=== test session starts ===\n" + FAILED)
+    payload = scan(repo, capsys, monkeypatch, "--gate-log", str(log), "--enqueue")
+    smells = queued(repo, capsys, monkeypatch)
+    assert {key: item["count"] for key, item in smells.items()} == counts(payload)
+    assert payload["enqueued"] == {
+        "database": str((repo / ".git" / "kepos" / "queue.sqlite3").resolve()),
+        "created": len(smells), "recurred": 0, "sightings": sum(counts(payload).values()),
+    }
+    assert {item["status"] for item in smells.values()} == {"ready"}
+    assert smells[HOTSPOT]["summary"] == "recurring fix and revert commits in src/app.py"
+    assert smells[HOTSPOT]["evidence"] == [{"path": "src/app.py", "line": None}]
+    assert [(e["path"].endswith("gate.log"), e["line"]) for e in smells[GATE]["evidence"]] == [(True, 1), (True, 4)]
+    assert all(e["path"].endswith("session-a.jsonl") and e["line"] for e in smells[COMMAND]["evidence"])
+
+
+def test_each_occurrence_is_enqueued_once_even_across_full(world, capsys, monkeypatch) -> None:
     repo, _, agent = world
-    manual = json.dumps({"id": "manual-1", "origin": "queue", "title": "duplicated helper"})
-    write(repo, ".git/kepos/findings.jsonl", f"{manual}\nnot json\n")
-    first = scan(repo, capsys, monkeypatch, "--enqueue")
-    total = len(first["findings"])
-    assert first["enqueued"]["added"] == total and first["enqueued"]["updated"] == 0
-    lines = _queue(repo)
-    assert lines[:2] == [manual, "not json"] and len(lines) == total + 2
-    records = [json.loads(line) for line in lines[2:]]
-    assert {r["format"] for r in records} == {"kepos-scan-v1"}
-    assert {r["status"] for r in records} == {"open"} and "new" not in records[0]
-
-    target = next(r for r in records if r["kind"] == "command-failure")
-    target.update(status="resolved", note="handled")
-    write(repo, ".git/kepos/findings.jsonl",
-          "".join(json.dumps(target if r["id"] == target["id"] else r) + "\n" for r in records))
+    scan(repo, capsys, monkeypatch, "--enqueue")
+    for extra in ((), ("--full",), ("--full",)):
+        assert scan(repo, capsys, monkeypatch, "--enqueue", *extra)["enqueued"]["sightings"] == 0
     jsonl(agent.path(), agent.bash("pytest -q", 1, "E assert"), append=True)
-    second = scan(repo, capsys, monkeypatch, "--enqueue")
-    stored = {r["id"]: r for r in map(json.loads, _queue(repo))}
-    assert len(stored) == len(_queue(repo)), "fingerprints stay unique"
-    updated = stored[target["id"]]
-    assert (updated["status"], updated["note"], updated["count"]) == ("resolved", "handled", 3)
-    assert second["enqueued"]["updated"] >= 1
+    again = scan(repo, capsys, monkeypatch, "--enqueue")["enqueued"]
+    # The new retry cluster has a single occurrence, below --min-count, so it is not queued yet.
+    assert (again["created"], again["recurred"], again["sightings"]) == (0, 1, 1)
+    assert queued(repo, capsys, monkeypatch)[COMMAND]["count"] == 3
+    jsonl(agent.path(), agent.bash("pytest -q", 1, "E assert"), append=True)
+    retried = scan(repo, capsys, monkeypatch, "--enqueue")["enqueued"]
+    assert (retried["created"], retried["recurred"], retried["sightings"]) == (1, 1, 3)
 
 
-def test_enqueue_from_a_window_never_shrinks_counts(world, capsys, monkeypatch) -> None:
+def test_full_without_a_source_does_not_resend_it_later(world, capsys, monkeypatch) -> None:
     repo, _, _ = world
-    scan(repo, capsys, monkeypatch, "--enqueue", "--no-transcripts")
-    scan(repo, capsys, monkeypatch, "--since", "HEAD~1", "--min-count", "1", "--enqueue", "--no-transcripts")
-    stored = {(r["kind"], r["key"]): r for r in map(json.loads, _queue(repo))}
-    assert stored[HOTSPOT]["count"] == 2
+    scan(repo, capsys, monkeypatch, "--enqueue")
+    assert scan(repo, capsys, monkeypatch, "--full", "--no-transcripts", "--enqueue")["enqueued"]["sightings"] == 0
+    assert scan(repo, capsys, monkeypatch, "--enqueue")["enqueued"]["sightings"] == 0
+    assert queued(repo, capsys, monkeypatch)[COMMAND]["count"] == 2
+
+
+def test_new_activity_after_history_is_deleted_still_reaches_the_queue(world, capsys, monkeypatch) -> None:
+    repo, _, agent = world
+    scan(repo, capsys, monkeypatch, "--enqueue")
+    agent.path().unlink()
+    scan(repo, capsys, monkeypatch, "--full", "--enqueue")
+    jsonl(agent.path(), agent.bash("pytest -q", 1, "E assert"))
+    scan(repo, capsys, monkeypatch, "--enqueue", "--min-count", "1")
+    assert queued(repo, capsys, monkeypatch)[COMMAND]["count"] == 3
+
+
+def test_enqueue_later_sends_everything_mined_so_far(world, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    first = scan(repo, capsys, monkeypatch)
+    later = scan(repo, capsys, monkeypatch, "--enqueue")
+    assert later["enqueued"]["sightings"] == sum(counts(first).values())
+
+
+def test_a_resolved_smell_reopens_only_when_it_recurs(world, capsys, monkeypatch) -> None:
+    repo, _, agent = world
+    scan(repo, capsys, monkeypatch, "--enqueue")
+    ident = str(queued(repo, capsys, monkeypatch)[COMMAND]["id"])
+    assert kepos(["queue", "resolve", ident], repo, capsys, monkeypatch)[0] == 0
+    scan(repo, capsys, monkeypatch, "--enqueue", "--full")
+    assert queued(repo, capsys, monkeypatch)[COMMAND]["status"] == "resolved"
+    jsonl(agent.path(), agent.bash("pytest -q", 1, "E assert"), append=True)
+    scan(repo, capsys, monkeypatch, "--enqueue")
+    reopened = queued(repo, capsys, monkeypatch)[COMMAND]
+    assert (reopened["status"], reopened["count"]) == ("ready", 3)
+
+
+def test_failed_enqueue_keeps_counts_and_is_retried(world, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    database = repo / ".git" / "kepos" / "queue.sqlite3"
+    database.mkdir(parents=True)
+    code, _, err = kepos(["scan", "--enqueue"], repo, capsys, monkeypatch)
+    assert code == 2 and "queue" in err
+    database.rmdir()
+    retried = scan(repo, capsys, monkeypatch, "--enqueue")
+    assert retried["processed"]["git"] == {"commits": 0}, "watermarks were committed before queueing"
+    assert retried["enqueued"]["sightings"] == sum(counts(retried).values()) > 0
+
+
+def test_state_dir_holds_its_own_queue(world, tmp_path, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    state = str(tmp_path / "state")
+    payload = scan(repo, capsys, monkeypatch, "--state-dir", state, "--enqueue")
+    assert {key: item["count"] for key, item in
+            queued(repo, capsys, monkeypatch, "--state-dir", state).items()} == counts(payload)
+    assert not (repo / ".git" / "kepos").exists()
+
+
+def test_since_cannot_enqueue(world, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    code, _, err = kepos(["scan", "--since", "1d", "--enqueue"], repo, capsys, monkeypatch)
+    assert code == 2 and "read-only look-back" in err
+
+
+def test_promote_threshold_policy_applies_to_enqueued_smells(world, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    write(repo, "kepos.toml", "[queue]\npromote_threshold = 5\n")
+    scan(repo, capsys, monkeypatch, "--enqueue")
+    smells = queued(repo, capsys, monkeypatch, "--promote-threshold", "5")
+    assert {item["status"] for item in smells.values()} == {"buffered"}
+
+
+def test_a_single_suppression_spike_is_one_queue_sighting(world, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    commit(repo, "quiet", {"src/b.py": "a = 1  # noqa\nb = 2  # noqa\nc = 3  # noqa\n"}, monkeypatch)
+    payload = scan(repo, capsys, monkeypatch, "--enqueue", "--no-transcripts")
+    assert counts(payload)[("suppression-added", "noqa")] == 3
+    smell = queued(repo, capsys, monkeypatch)[("suppression-added", "noqa")]
+    assert (smell["count"], smell["status"]) == (1, "buffered")
+    assert smell["evidence"] == [{"path": "src/b.py", "line": None}]

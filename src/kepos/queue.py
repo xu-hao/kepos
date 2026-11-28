@@ -333,8 +333,11 @@ class SmellQueue:
         return "ready" if count >= self.promote_threshold else "buffered"
 
     def add(self, kind: str, summary: str, evidence: Sequence[Evidence] = (), *, key: str | None = None,
-            now: datetime | None = None) -> AddResult:
-        """Record one sighting, deduplicating by fingerprint and appending new evidence."""
+            now: datetime | None = None, sightings: int = 1) -> AddResult:
+        """Record ``sightings`` of one smell, deduplicating by fingerprint and appending new evidence."""
+
+        if sightings < 1:
+            raise KeposError("sightings must be a positive integer")
 
         kind = validate_kind(kind)
         summary = validate_text("summary", summary, required=True)
@@ -347,17 +350,17 @@ class SmellQueue:
             if row is None:
                 smell_id = self.conn.execute(
                     "INSERT INTO smells (fingerprint, kind, key, summary, status, count, first_seen, last_seen) "
-                    "VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
-                    (ident, kind, key, summary, self._open_status(1), stamp, stamp),
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (ident, kind, key, summary, self._open_status(sightings), sightings, stamp, stamp),
                 ).lastrowid
                 previous = None
             else:
                 smell_id, previous, count = row
-                status = previous if previous in ("promoted", "dismissed") else self._open_status(count + 1)
+                status = previous if previous in ("promoted", "dismissed") else self._open_status(count + sightings)
                 self.conn.execute(
-                    "UPDATE smells SET count = count + 1, last_seen = ?, status = ?, "
+                    "UPDATE smells SET count = count + ?, last_seen = ?, status = ?, "
                     "closed_at = CASE WHEN ? = 'dismissed' THEN closed_at END WHERE id = ?",
-                    (stamp, status, status, smell_id),
+                    (sightings, stamp, status, status, smell_id),
                 )
             added = 0
             for item in dict.fromkeys(evidence):

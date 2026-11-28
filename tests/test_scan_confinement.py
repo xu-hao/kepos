@@ -9,7 +9,7 @@ import pytest
 from conftest import git, init_repo, write
 from kepos.friction import antigravity, claude
 from kepos.friction.workspace import discover_workspace
-from scan_fixtures import Antigravity, Claude, Codex, by_kind, home, jsonl, scan
+from scan_fixtures import Antigravity, Claude, Codex, by_kind, home, jsonl, queued, scan
 
 LEAK = "zzleak"
 
@@ -29,9 +29,8 @@ def scan_all(repo: Path, capsys, monkeypatch, *args: str) -> tuple[dict, str]:
     """Scan with queueing and return the payload plus every byte the scan produced or stored."""
 
     payload = scan(repo, capsys, monkeypatch, "--min-count", "1", "--enqueue", *args)
-    store = repo / ".git" / "kepos"
-    stored = "".join((store / name).read_text() for name in ("watermarks.json", "findings.jsonl"))
-    return payload, f"{payload}{stored}"
+    stored = (repo / ".git" / "kepos" / "watermarks.json").read_text()
+    return payload, f"{payload}{stored}{queued(repo, capsys, monkeypatch)}"
 
 
 def commands(payload: dict) -> dict[str, int]:

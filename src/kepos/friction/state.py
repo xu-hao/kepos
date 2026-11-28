@@ -25,7 +25,7 @@ except ImportError:  # pragma: no cover - non-POSIX hosts run without cross-proc
 STATE_FORMAT = "kepos-scan-state-v1"
 STATE_FILE = "watermarks.json"
 LOCK_FILE = "scan.lock"
-SECTIONS = ("git", "gate_logs", "transcripts")
+SECTIONS = ("git", "gate_logs", "transcripts", "queued")
 
 
 @dataclass
@@ -36,6 +36,7 @@ class ScanState:
     git: dict[str, Any] = field(default_factory=dict)
     gate_logs: dict[str, Any] = field(default_factory=dict)
     transcripts: dict[str, Any] = field(default_factory=dict)
+    queued: dict[str, list[str]] = field(default_factory=dict)
     ledger: Ledger = field(default_factory=Ledger)
 
     def payload(self, updated_at: str) -> dict[str, Any]:
@@ -46,12 +47,7 @@ class ScanState:
         }
 
 
-def load_state(directory: Path, workspace: str, *, reset: bool = False) -> ScanState:
-    """Load the state for ``workspace``; ``reset`` (``--full``) discards watermarks and counts."""
-
-    path = directory / STATE_FILE
-    if reset or not path.exists():
-        return ScanState(workspace)
+def _read_state(path: Path, workspace: str) -> ScanState:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -67,6 +63,24 @@ def load_state(directory: Path, workspace: str, *, reset: bool = False) -> ScanS
     return ScanState(workspace, **sections, ledger=Ledger(clusters=data.get("clusters") or {}))
 
 
+def load_state(directory: Path, workspace: str, *, reset: bool = False) -> ScanState:
+    """Load the state for ``workspace``; ``reset`` (``--full``) discards watermarks and counts.
+
+    A reset keeps the record of what was already queued: the queue still holds those
+    sightings, so rebuilding the counts must not send them again.
+    """
+
+    path = directory / STATE_FILE
+    if not path.exists():
+        return ScanState(workspace)
+    if not reset:
+        return _read_state(path, workspace)
+    try:
+        return ScanState(workspace, queued=_read_state(path, workspace).queued)
+    except KeposError:
+        return ScanState(workspace)
+
+
 def save_state(directory: Path, state: ScanState, updated_at: str) -> Path:
     path = directory / STATE_FILE
     try:
@@ -77,12 +91,12 @@ def save_state(directory: Path, state: ScanState, updated_at: str) -> Path:
 
 
 @contextmanager
-def locked(directory: Path, name: str = LOCK_FILE) -> Iterator[None]:
-    """Serialize writers sharing one state directory (linked worktrees share the Git store)."""
+def locked(directory: Path) -> Iterator[None]:
+    """Serialize scans sharing one state directory (linked worktrees share the Git store)."""
 
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        handle = (directory / name).open("a", encoding="utf-8")
+        handle = (directory / LOCK_FILE).open("a", encoding="utf-8")
     except OSError as exc:
         raise KeposError(f"cannot use state directory {directory}: {exc}") from exc
     with handle:
