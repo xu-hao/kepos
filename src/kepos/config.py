@@ -18,7 +18,8 @@ DEFAULT_SOURCE_PATTERNS = (
     "*.swift", "*.scala", "*.sh", "*.bash", "*.lua",
 )
 
-# Section name -> key -> (kind, default). kind is one of "limit", "patterns", "bool", "kinds".
+# Section name -> key -> (kind, default). kind is one of "limit", "patterns", "bool", "kinds",
+# or "inside_globs" (patterns that cannot name anything outside the workspace).
 SCHEMA: dict[str, dict[str, tuple[str, Any]]] = {
     "context": {
         "files": ("patterns", ("AGENTS.md", "CLAUDE.md", "GEMINI.md", "SKILL.md")),
@@ -44,6 +45,9 @@ SCHEMA: dict[str, dict[str, tuple[str, Any]]] = {
     "suppressions": {
         "kinds": ("kinds", SUPPRESSION_KINDS),
         "max_per_file": ("limit", 0),
+    },
+    "scan": {
+        "gate_logs": ("inside_globs", ()),
     },
 }
 
@@ -146,11 +150,19 @@ def _validate_value(where: str, kind: str, value: Any) -> Any:
         return value
     if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
         raise KeposError(f"{where} must be an array of non-empty strings")
+    _validate_members(where, kind, value)
+    return tuple(value)
+
+
+def _validate_members(where: str, kind: str, value: list[str]) -> None:
     if kind == "kinds":
         unknown = sorted(set(value) - set(SUPPRESSION_KINDS))
         if unknown:
             raise KeposError(f"{where}: unknown suppression kinds {unknown}; known: {list(SUPPRESSION_KINDS)}")
-    return tuple(value)
+    if kind == "inside_globs":
+        outside = [item for item in value if item.startswith(("/", "~")) or ".." in item.split("/")]
+        if outside:
+            raise KeposError(f"{where} must be relative globs inside the workspace, not {outside}")
 
 
 def parse_policy(table: dict[str, Any], label: str) -> dict[str, dict[str, Any]]:

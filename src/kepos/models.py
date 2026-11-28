@@ -8,6 +8,7 @@ from typing import Any
 CHECK_FORMAT = "kepos-check-v1"
 RATCHET_FORMAT = "kepos-ratchet-v1"
 STORE_FORMAT = "kepos-store-v1"
+SCAN_FORMAT = "kepos-scan-v1"
 
 EXIT_OK = 0
 EXIT_VIOLATION = 1

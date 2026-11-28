@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from conftest import kepos_json, write
-from kepos.scan import is_split_name
+from kepos.measure import is_split_name
 
 
 @pytest.mark.parametrize(

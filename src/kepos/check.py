@@ -9,7 +9,7 @@ from typing import Any
 from kepos import __version__
 from kepos.config import Config, load_config
 from kepos.models import CHECK_FORMAT, EXIT_OK, EXIT_VIOLATION, BaselineKey, Baseline, Measurement, Scan, rule_id
-from kepos.scan import scan_tree
+from kepos.measure import scan_tree
 
 UNITS = {"lines": "lines", "bytes": "bytes", "branches": "branches", "symbols": "symbols"}
 

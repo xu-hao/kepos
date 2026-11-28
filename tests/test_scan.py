@@ -1,0 +1,339 @@
+"""``kepos scan`` at the CLI boundary: watermarks, windows, state placement, and the queue hook."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+from conftest import git, init_repo, isolated_env, kepos, run_module, write
+from scan_fixtures import Claude, by_kind, commit, counts, jsonl, scan
+
+FAILED = "FAILED tests/test_app.py::test_total - AssertionError: 1 != 2\n"
+HOTSPOT = ("fix-hotspot", "src/app.py")
+GATE = ("gate-failure", "pytest tests/test_app.py::test_total")
+COMMAND = ("command-failure", "pytest")
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Claude]:
+    """A repository with two fixes, a gate log with one failing run, and a failing session."""
+
+    repo = init_repo(tmp_path / "repo")
+    commit(repo, "add app", {"src/app.py": "a = 0\n"}, monkeypatch, "2026-03-01T01:00:00Z")
+    for number in (1, 2):
+        commit(repo, f"fix: total {number}", {"src/app.py": f"a = {number}\n"}, monkeypatch,
+               f"2026-03-0{number + 3}T01:00:00Z")
+    log = write(tmp_path, "logs/gate.log", f"{FAILED}1 failed in 0.50s\n")
+    agent = Claude(repo)
+    jsonl(agent.path(), [*agent.bash("pytest -q", 1, "E assert"), *agent.bash("pytest -q tests", 1, "E assert")])
+    return repo, log, agent
+
+
+def test_first_scan_reports_every_source(world, capsys, monkeypatch) -> None:
+    repo, log, _ = world
+    payload = scan(repo, capsys, monkeypatch, "--gate-log", str(log), "--min-count", "1")
+    found = counts(payload)
+    assert found[HOTSPOT] == 2 and found[GATE] == 1 and found[COMMAND] == 2
+    assert payload["format"] == "kepos-scan-v1" and payload["mode"] == "incremental"
+    assert payload["ok"] is True and payload["exit_code"] == 0 and payload["enqueued"] is None
+    assert payload["processed"]["git"] == {"commits": 4}
+    assert payload["processed"]["gate_logs"] == {"files": 1, "lines": 2, "runs": 1}
+    assert payload["processed"]["transcripts"] == {"files": 1, "records": 4}
+    assert payload["state"] == str((repo / ".git" / "kepos" / "watermarks.json").resolve())
+    assert json.loads(Path(payload["state"]).read_text())["format"] == "kepos-scan-state-v1"
+
+
+def test_second_scan_processes_nothing_and_counts_nothing_twice(world, capsys, monkeypatch) -> None:
+    repo, log, _ = world
+    first = scan(repo, capsys, monkeypatch, "--gate-log", str(log))
+    second = scan(repo, capsys, monkeypatch, "--gate-log", str(log))
+    assert second["processed"] == {
+        "git": {"commits": 0}, "gate_logs": {"files": 0, "lines": 0, "runs": 0},
+        "transcripts": {"files": 0, "records": 0},
+    }
+    assert counts(second) == counts(first)
+    assert second["summary"]["with_new_activity"] == 0 and first["summary"]["with_new_activity"] > 0
+
+
+def test_later_scans_process_only_what_is_new(world, capsys, monkeypatch) -> None:
+    repo, log, agent = world
+    scan(repo, capsys, monkeypatch, "--gate-log", str(log), "--min-count", "1")
+    commit(repo, "fix: total again", {"src/app.py": "a = 9\n"}, monkeypatch, "2026-03-09T01:00:00Z")
+    with log.open("a", encoding="utf-8") as handle:
+        handle.write(f"{FAILED}1 failed in 0.61s\n")
+    jsonl(agent.path(), agent.bash("pytest -q", 1, "E assert"), append=True)
+    payload = scan(repo, capsys, monkeypatch, "--gate-log", str(log), "--min-count", "1")
+    assert payload["processed"]["git"] == {"commits": 1}
+    assert payload["processed"]["gate_logs"] == {"files": 1, "lines": 2, "runs": 1}
+    assert payload["processed"]["transcripts"] == {"files": 1, "records": 2}
+    found = {(f["kind"], f["key"]): (f["count"], f["new"]) for f in payload["findings"]}
+    assert found[HOTSPOT] == (3, 1) and found[GATE] == (2, 1) and found[COMMAND] == (3, 1)
+    assert by_kind(payload, "fix-hotspot")["src/app.py"]["metrics"] == {"fix": 3, "touches": 4, "density": 0.75}
+
+
+def test_full_rebuilds_without_doubling(world, capsys, monkeypatch) -> None:
+    repo, log, _ = world
+    first = scan(repo, capsys, monkeypatch, "--gate-log", str(log))
+    rebuilt = scan(repo, capsys, monkeypatch, "--gate-log", str(log), "--full")
+    assert rebuilt["mode"] == "full"
+    assert rebuilt["processed"] == first["processed"]
+    assert counts(rebuilt) == counts(first)
+
+
+def test_since_is_a_read_only_lookback(world, capsys, monkeypatch) -> None:
+    repo, log, _ = world
+    state = Path(scan(repo, capsys, monkeypatch, "--gate-log", str(log))["state"])
+    before = state.read_bytes()
+    window = scan(repo, capsys, monkeypatch, "--since", "2026-03-02", "--gate-log", str(log), "--min-count", "1")
+    assert window["mode"] == "since" and window["processed"]["git"] == {"commits": 2}
+    assert counts(window)[HOTSPOT] == 2 and counts(window)[GATE] == 1
+    # The session records are dated 2026-03-01, before this window.
+    assert COMMAND not in counts(window)
+    wider = scan(repo, capsys, monkeypatch, "--since", "2026-03-01T00:00:00Z", "--min-count", "1")
+    assert counts(wider)[COMMAND] == 2
+    assert state.read_bytes() == before
+    empty = scan(repo, capsys, monkeypatch, "--since", "2099-01-01", "--gate-log", str(log), "--min-count", "1")
+    assert empty["findings"] == [] and empty["processed"]["git"] == {"commits": 0}
+
+
+def test_since_accepts_a_git_revision(world, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    payload = scan(repo, capsys, monkeypatch, "--since", "HEAD~1", "--no-transcripts", "--min-count", "1")
+    assert payload["processed"]["git"] == {"commits": 1}
+    assert counts(payload)[HOTSPOT] == 1
+
+
+@pytest.mark.parametrize("value", ["yesterday-ish", "--output=/tmp/x", "HEAD~99"])
+def test_since_rejects_unknown_values(world, capsys, monkeypatch, value: str) -> None:
+    repo, _, _ = world
+    code, out, err = kepos(["scan", f"--since={value}", "--json"], repo, capsys, monkeypatch)
+    assert code == 2
+    payload = json.loads(out)
+    assert payload["format"] == "kepos-scan-v1" and payload["ok"] is False
+    assert "--since expects" in err
+
+
+def test_full_and_since_are_exclusive(world, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    with pytest.raises(SystemExit) as exc:
+        kepos(["scan", "--full", "--since", "1d"], repo, capsys, monkeypatch)
+    assert exc.value.code == 2
+
+
+def test_linked_worktrees_share_watermarks(world, tmp_path, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    first = scan(repo, capsys, monkeypatch, "--no-transcripts")
+    worktree = tmp_path / "wt"
+    git(["worktree", "add", "-q", "-b", "feature", str(worktree)], repo)
+    shared = scan(worktree, capsys, monkeypatch, "--no-transcripts")
+    assert shared["state"] == first["state"] and shared["processed"]["git"] == {"commits": 0}
+    commit(worktree, "fix: on a branch", {"src/app.py": "a = 7\n"}, monkeypatch, "2026-03-10T01:00:00Z")
+    branch = scan(worktree, capsys, monkeypatch, "--no-transcripts")
+    assert branch["processed"]["git"] == {"commits": 1}
+    back = scan(repo, capsys, monkeypatch, "--no-transcripts")
+    assert back["processed"]["git"] == {"commits": 0}
+    again = scan(worktree, capsys, monkeypatch, "--no-transcripts")
+    assert again["processed"]["git"] == {"commits": 0}
+    assert counts(again)[HOTSPOT] == 3
+
+
+def test_rewritten_history_is_not_counted_twice(world, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    first = scan(repo, capsys, monkeypatch, "--no-transcripts")
+    # Same author date, subject, and files under a new commit id, as after a rebase.
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-03-20T01:00:00Z")
+    git(["commit", "--amend", "--no-edit", "-q"], repo)
+    amended = scan(repo, capsys, monkeypatch, "--no-transcripts")
+    assert amended["processed"]["git"] == {"commits": 1}
+    assert counts(amended)[HOTSPOT] == counts(first)[HOTSPOT] == 2
+
+
+def test_pruned_watermark_commit_is_reported_and_survived(world, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    state = Path(scan(repo, capsys, monkeypatch, "--no-transcripts")["state"])
+    data = json.loads(state.read_text())
+    data["git"].update(tips=["f" * 40], last_commit_sha="f" * 40)
+    state.write_text(json.dumps(data))
+    payload = scan(repo, capsys, monkeypatch, "--no-transcripts")
+    assert any("history was rewritten" in note for note in payload["notes"])
+    assert payload["processed"]["git"] == {"commits": 4}
+    assert counts(payload)[HOTSPOT] == 2
+
+
+def test_max_commits_bounds_the_first_scan(world, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    payload = scan(repo, capsys, monkeypatch, "--max-commits", "2", "--no-transcripts")
+    assert payload["processed"]["git"] == {"commits": 2}
+    assert any("newest 2 commits" in note for note in payload["notes"])
+
+
+def test_repository_without_commits(tmp_path, capsys, monkeypatch) -> None:
+    repo = tmp_path / "empty"
+    repo.mkdir()
+    git(["init", "-q", "-b", "main"], repo)
+    payload = scan(repo, capsys, monkeypatch)
+    assert payload["findings"] == [] and "git: no commits yet" in payload["notes"]
+
+
+def test_concurrent_scans_count_each_occurrence_once(world, tmp_path: Path) -> None:
+    repo, log, _ = world
+    env = {**isolated_env(tmp_path, with_git=True), "HOME": os.environ["HOME"]}
+    command = [sys.executable, "-m", "kepos", "scan", "--json", "--enqueue", "--gate-log", str(log), "--min-count", "1"]
+    processes = [subprocess.Popen(command, cwd=repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  text=True) for _ in range(4)]
+    try:
+        results = [process.communicate(timeout=60) for process in processes]
+    finally:
+        for process in processes:
+            process.kill()
+            process.wait()
+    assert [process.returncode for process in processes] == [0] * 4, [err for _, err in results]
+    payloads = [json.loads(out) for out, _ in results]
+    assert sorted(p["processed"]["git"]["commits"] for p in payloads) == [0, 0, 0, 4]
+    assert all(counts(p) == counts(payloads[0]) for p in payloads)
+    assert counts(payloads[0])[HOTSPOT] == 2 and counts(payloads[0])[COMMAND] == 2
+    stored = [json.loads(line)["id"] for line in _queue(repo)]
+    assert len(stored) == len(set(stored)) == len(payloads[0]["findings"])
+
+
+def test_outside_git_requires_a_state_dir(tmp_path, capsys, monkeypatch) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    code, _, err = kepos(["scan"], plain, capsys, monkeypatch)
+    assert code == 2 and "--state-dir" in err
+    log = write(tmp_path, "gate.log", FAILED)
+    state = tmp_path / "state"
+    for _ in range(2):
+        payload = scan(plain, capsys, monkeypatch, "--state-dir", str(state), "--gate-log", str(log),
+                       "--min-count", "1")
+    assert counts(payload) == {GATE: 1}
+    assert "git" not in payload["processed"] and (state / "watermarks.json").is_file()
+    assert any("not a Git repository" in note for note in payload["notes"])
+
+
+def test_runs_with_no_git_on_path(tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    proc = run_module(["scan", "--state-dir", str(tmp_path / "state"), "--json"], plain,
+                      isolated_env(tmp_path, with_git=False))
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout)["findings"] == []
+
+
+def test_state_dir_overrides_the_git_store(world, tmp_path, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    payload = scan(repo, capsys, monkeypatch, "--state-dir", str(tmp_path / "elsewhere"), "--no-transcripts")
+    assert payload["state"] == str((tmp_path / "elsewhere" / "watermarks.json").resolve())
+    assert not (repo / ".git" / "kepos").exists()
+
+
+def test_state_of_another_workspace_is_rejected(world, tmp_path, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    other = init_repo(tmp_path / "other")
+    state = str(tmp_path / "shared-state")
+    scan(repo, capsys, monkeypatch, "--state-dir", state)
+    code, _, err = kepos(["scan", "--state-dir", state], other, capsys, monkeypatch)
+    assert code == 2 and "different workspace" in err
+
+
+def test_corrupt_state_exits_two_and_full_recovers(world, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    state = Path(scan(repo, capsys, monkeypatch)["state"])
+    state.write_text("{not json")
+    code, _, err = kepos(["scan"], repo, capsys, monkeypatch)
+    assert code == 2 and "kepos scan --full" in err
+    assert scan(repo, capsys, monkeypatch, "--full")["processed"]["git"] == {"commits": 4}
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--min-count", "0"], "at least 1"),
+        (["--max-commits", "0"], "at least 1"),
+        (["--limit", "-1"], "--limit"),
+        (["--gate-log", "no-such.log"], "--gate-log not found"),
+        (["--transcripts", "no-such-dir"], "--transcripts is not a directory"),
+    ],
+)
+def test_usage_errors_exit_two(world, capsys, monkeypatch, args: list[str], message: str) -> None:
+    repo, _, _ = world
+    code, _, err = kepos(["scan", *args], repo, capsys, monkeypatch)
+    assert code == 2 and message in err
+
+
+def test_failed_usage_does_not_advance_watermarks(world, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    assert kepos(["scan", "--transcripts", "no-such-dir"], repo, capsys, monkeypatch)[0] == 2
+    assert not (repo / ".git" / "kepos" / "watermarks.json").exists()
+
+
+def test_fingerprints_are_stable_across_independent_states(world, tmp_path, capsys, monkeypatch) -> None:
+    repo, log, _ = world
+    runs = [scan(repo, capsys, monkeypatch, "--state-dir", str(tmp_path / name), "--gate-log", str(log),
+                 "--min-count", "1") for name in ("one", "two")]
+    ids = [{(f["kind"], f["key"]): f["id"] for f in run["findings"]} for run in runs]
+    assert ids[0] == ids[1]
+    assert all(value.startswith("ks-") and len(value) == 19 for value in ids[0].values())
+    scores = [f["score"] for f in runs[0]["findings"]]
+    assert scores == sorted(scores, reverse=True)
+    for item in runs[0]["findings"]:
+        assert item["evidence"] and item["title"] and item["last_seen"]
+
+
+def test_terminal_table_shows_ids_counts_and_evidence(world, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    code, out, _ = kepos(["scan", "--limit", "1"], repo, capsys, monkeypatch)
+    assert code == 0
+    assert out.splitlines()[0].split() == ["COUNT", "NEW", "KIND", "ID", "FINDING"]
+    assert "↳" in out and "more (use --limit or --json)" in out
+    assert "processed 4 commit(s)" in out and "watermarks: " in out
+
+
+def _queue(repo: Path) -> list[str]:
+    return (repo / ".git" / "kepos" / "findings.jsonl").read_text().splitlines()
+
+
+def test_queue_is_untouched_without_enqueue(world, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    scan(repo, capsys, monkeypatch)
+    assert not (repo / ".git" / "kepos" / "findings.jsonl").exists()
+
+
+def test_enqueue_upserts_by_fingerprint_and_keeps_foreign_lines(world, capsys, monkeypatch) -> None:
+    repo, _, agent = world
+    manual = json.dumps({"id": "manual-1", "origin": "queue", "title": "duplicated helper"})
+    write(repo, ".git/kepos/findings.jsonl", f"{manual}\nnot json\n")
+    first = scan(repo, capsys, monkeypatch, "--enqueue")
+    total = len(first["findings"])
+    assert first["enqueued"]["added"] == total and first["enqueued"]["updated"] == 0
+    lines = _queue(repo)
+    assert lines[:2] == [manual, "not json"] and len(lines) == total + 2
+    records = [json.loads(line) for line in lines[2:]]
+    assert {r["format"] for r in records} == {"kepos-scan-v1"}
+    assert {r["status"] for r in records} == {"open"} and "new" not in records[0]
+
+    target = next(r for r in records if r["kind"] == "command-failure")
+    target.update(status="resolved", note="handled")
+    write(repo, ".git/kepos/findings.jsonl",
+          "".join(json.dumps(target if r["id"] == target["id"] else r) + "\n" for r in records))
+    jsonl(agent.path(), agent.bash("pytest -q", 1, "E assert"), append=True)
+    second = scan(repo, capsys, monkeypatch, "--enqueue")
+    stored = {r["id"]: r for r in map(json.loads, _queue(repo))}
+    assert len(stored) == len(_queue(repo)), "fingerprints stay unique"
+    updated = stored[target["id"]]
+    assert (updated["status"], updated["note"], updated["count"]) == ("resolved", "handled", 3)
+    assert second["enqueued"]["updated"] >= 1
+
+
+def test_enqueue_from_a_window_never_shrinks_counts(world, capsys, monkeypatch) -> None:
+    repo, _, _ = world
+    scan(repo, capsys, monkeypatch, "--enqueue", "--no-transcripts")
+    scan(repo, capsys, monkeypatch, "--since", "HEAD~1", "--min-count", "1", "--enqueue", "--no-transcripts")
+    stored = {(r["kind"], r["key"]): r for r in map(json.loads, _queue(repo))}
+    assert stored[HOTSPOT]["count"] == 2

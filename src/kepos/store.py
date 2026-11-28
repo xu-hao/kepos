@@ -5,8 +5,10 @@ Only stateful subcommands use this; ``kepos check`` never consults Git.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import subprocess
+import tempfile
 
 from kepos.models import KeposError
 
@@ -42,3 +44,18 @@ def resolve_kepos_store(start: Path | None = None, *, create: bool = False) -> P
     if create:
         store.mkdir(parents=True, exist_ok=True)
     return store
+
+
+def atomic_write(path: Path, text: str) -> None:
+    """Replace ``path`` with ``text`` atomically, preserving an existing file's permissions."""
+
+    descriptor, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+        if path.exists():
+            os.chmod(temp_name, path.stat().st_mode & 0o7777)
+        os.replace(temp_name, path)
+    except BaseException:
+        Path(temp_name).unlink(missing_ok=True)
+        raise
