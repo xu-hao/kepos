@@ -11,7 +11,8 @@ from typing import Any, Sequence
 from kepos import __version__
 from kepos.check import describe, report_json, run_check
 from kepos.config import discover_root
-from kepos.models import CHECK_FORMAT, EXIT_USAGE, RATCHET_FORMAT, STORE_FORMAT, KeposError
+from kepos.models import CHECK_FORMAT, EXIT_USAGE, QUEUE_FORMAT, RATCHET_FORMAT, STORE_FORMAT, KeposError
+from kepos.queue_cli import add_queue_parser, cmd_queue
 from kepos.ratchet import ratchet_json, run_ratchet
 from kepos.store import resolve_kepos_store
 
@@ -30,7 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Context budgets, structural ceilings, and escape-hatch ratchets for coding agents.",
     )
     parser.add_argument("--version", action="version", version=f"kepos {__version__}")
-    commands = parser.add_subparsers(dest="command", metavar="{check,ratchet,store}")
+    commands = parser.add_subparsers(dest="command", metavar="{check,ratchet,store,queue}")
 
     check = commands.add_parser("check", help="Check the workspace tree against tracked policy (never needs .git).")
     _add_scope(check)
@@ -50,6 +51,8 @@ def build_parser() -> argparse.ArgumentParser:
     store = commands.add_parser("store", help="Print the local state store path (<git-common-dir>/kepos).")
     store.add_argument("--create", action="store_true", help="Create the store directory if missing.")
     store.add_argument("--json", action="store_true", help="Emit machine-readable JSON.")
+
+    add_queue_parser(commands)
     return parser
 
 
@@ -124,8 +127,8 @@ def cmd_store(args: argparse.Namespace) -> int:
     return 0
 
 
-ERROR_FORMATS = {"check": CHECK_FORMAT, "ratchet": RATCHET_FORMAT, "store": STORE_FORMAT}
-COMMANDS = {"check": cmd_check, "ratchet": cmd_ratchet, "store": cmd_store}
+ERROR_FORMATS = {"check": CHECK_FORMAT, "ratchet": RATCHET_FORMAT, "store": STORE_FORMAT, "queue": QUEUE_FORMAT}
+COMMANDS = {"check": cmd_check, "ratchet": cmd_ratchet, "store": cmd_store, "queue": cmd_queue}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
