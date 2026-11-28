@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+import itertools
 import json
 from pathlib import Path
 import sqlite3
@@ -197,6 +198,10 @@ def test_recurrence_reopens_resolved_but_not_dismissed_smells(tmp_path, capsys, 
 
 
 def test_list_orders_and_filters(tmp_path, capsys, monkeypatch) -> None:
+    # Recency breaks count ties, so give each sighting its own second instead of using the wall clock.
+    ticks = itertools.count()
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr("kepos.queue.utc_now", lambda: start + timedelta(seconds=next(ticks)))
     repo = init_repo(tmp_path / "repo")
     for summary, times in (("once", 1), ("thrice", 3), ("twice", 2)):
         for _ in range(times):
@@ -204,10 +209,10 @@ def test_list_orders_and_filters(tmp_path, capsys, monkeypatch) -> None:
     kepos_json(["queue", "add", "other kind", "--kind", "dead-code"], repo, capsys, monkeypatch)
     payload = listing(repo, capsys, monkeypatch)
     summaries = [i["summary"] for i in payload["items"]]
-    assert summaries[:2] == ["thrice", "twice"] and sorted(summaries[2:]) == ["once", "other kind"]
+    assert summaries == ["thrice", "twice", "other kind", "once"]
     assert payload["counts"] == {"buffered": 2, "ready": 2, "promoted": 0, "resolved": 0, "dismissed": 0}
     assert [i["summary"] for i in listing(repo, capsys, monkeypatch, "--status", "buffered")["items"]] == [
-        "once", "other kind"]
+        "other kind", "once"]
     assert [i["summary"] for i in listing(repo, capsys, monkeypatch, "--kind", "dead-code")["items"]] == [
         "other kind"]
     assert [i["summary"] for i in listing(repo, capsys, monkeypatch, "--limit", "1")["items"]] == ["thrice"]
