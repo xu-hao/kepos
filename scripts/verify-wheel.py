@@ -18,7 +18,7 @@ wheel = Path("dist") / f"kepos-{expected}-py3-none-any.whl"
 sdist = Path("dist") / f"kepos-{expected}.tar.gz"
 MODULES = (
     "__init__.py", "__main__.py", "check.py", "cli.py", "config.py", "models.py", "pyast.py",
-    "ratchet.py", "scan.py", "store.py", "suppressions.py", "tomlwrite.py", "tree.py",
+    "queue.py", "queue_cli.py", "ratchet.py", "scan.py", "store.py", "suppressions.py", "tomlwrite.py", "tree.py",
 )
 
 assert wheel.is_file(), f"Missing wheel: {wheel}"
@@ -47,6 +47,7 @@ with tarfile.open(sdist) as archive:
     for required in (
         "README.md", "LICENSE", "CHANGELOG.md", "AGENTS.md", "gardenia.toml", "kepos.toml", "pyproject.toml",
         "scripts/check", "scripts/verify-wheel.py", "tests/conftest.py", "src/kepos/__init__.py",
+        "skills/harden/SKILL.md",
     ):
         assert f"kepos-{expected}/{required}" in sdist_names, f"Missing from sdist: {required}"
 
@@ -77,5 +78,14 @@ with tempfile.TemporaryDirectory(prefix="kepos-wheel-") as tmpdir:
     subprocess.run([str(venv_python), "-m", "kepos", "ratchet", "--init"], cwd=workspace, env=env,
                    check=True, capture_output=True)
     subprocess.run([str(kepos_bin), "check"], cwd=workspace, env=env, check=True, capture_output=True)
+
+    state = root / "state"
+    for _ in range(2):
+        queued = subprocess.run([str(kepos_bin), "queue", "add", "duplicated helper", "--state-dir", str(state),
+                                 "--at", "src/big.py:2", "--json"], cwd=workspace, env=env,
+                                capture_output=True, text=True, check=True)
+    item = json.loads(queued.stdout)["item"]
+    assert item["status"] == "ready" and item["count"] == 2, item
+    assert item["evidence"] == [{"path": "src/big.py", "line": 2}], item
 
 print(f"Verified kepos {expected} sdist and clean installed wheel")
