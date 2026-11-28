@@ -5,8 +5,10 @@ gardening for coding agents.
 
 `kepos` 0.1.0 ships the deterministic policy gate: always-loaded context budgets,
 anti-gaming structural ceilings, and inline escape-hatch ratchets, with a tracked
-baseline that lets legacy excess shrink but never grow. It is a zero-dependency
-Python 3.11+ package (standard library only).
+baseline that lets legacy excess shrink but never grow. It also ships `kepos queue`,
+a deduplicating smell buffer shared by every worktree of a repository, and the
+[`harden`](skills/harden/SKILL.md) skill for elevating recurring smells into
+structure. It is a zero-dependency Python 3.11+ package (standard library only).
 
 ## Install
 
@@ -92,6 +94,9 @@ allow = []          # globs for intentional numbered names
 [suppressions]
 kinds = ["noqa", "type-ignore", "eslint-disable", "ts-ignore", "pytest-skip", "pytest-xfail"]
 max_per_file = 0    # per kind, per file, before any baseline
+
+[queue]
+promote_threshold = 2  # sightings before a `kepos queue` smell becomes ready (positive integer)
 ```
 
 In `pyproject.toml`, use the same tables under `[tool.kepos.*]`.
@@ -145,6 +150,79 @@ Stateful subcommands keep machine-local state in `<git-common-dir>/kepos/`, shar
 all linked worktrees of a repository. `kepos store [--create] [--json]` prints the path
 (`kepos-store-v1`) and exits `2` outside a Git repository or without `git`. The policy
 gate (`kepos check`, `kepos ratchet`) never uses the store.
+
+## `kepos queue`
+
+```bash
+kepos queue add SUMMARY [--kind KIND] [--key KEY] [--at PATH[:LINE] ...]
+kepos queue list [--status STATUS ...] [--all] [--kind KIND] [--limit N]
+kepos queue promote SMELL ... [--ref REF] [--note TEXT] [--force]
+kepos queue resolve SMELL ... [--dismiss] [--ref REF] [--note TEXT]
+kepos queue gc [--closed-days N] [--stale-days N] [--dry-run]
+# every subcommand also accepts: [--state-dir DIR] [--promote-threshold N] [--json]
+```
+
+An agent working a focused ticket records an out-of-scope smell (a duplicated helper,
+a brittle seam, dead state) with one `kepos queue add` and keeps going, instead of
+derailing its pull request. The queue is a SQLite database at
+`<git-common-dir>/kepos/queue.sqlite3`, so every linked worktree of the repository —
+including worktrees outside the main checkout — shares one buffer, and nothing is ever
+written to the Git tree. `--state-dir DIR` uses `DIR/queue.sqlite3` instead (no Git
+needed). The database runs in WAL mode and every write is one `BEGIN IMMEDIATE`
+transaction, so concurrent workers never lose or double-count a sighting.
+
+- **Deduplication.** A smell's fingerprint is its `--kind` (kebab-case, default
+  `smell`) plus its `--key`, or its summary when no key is given (case, whitespace, and
+  a trailing period are ignored). Recording the same fingerprint again increments its
+  count and appends any new `--at` locations; repeated locations are stored once.
+  Paths are stored relative to the worktree root, so the same file cited from two
+  worktrees is one location.
+- **Lifecycle.** `buffered` → `ready` once the count reaches `promote_threshold`
+  (`[queue].promote_threshold` in tracked policy, default `2`, or
+  `--promote-threshold`) → `promoted` (`kepos queue promote`, for example after filing
+  an issue with `--ref '#12'`; `--force` promotes a still-buffered smell) →
+  `resolved` or `dismissed` (`kepos queue resolve [--dismiss]`). A resolved smell that
+  recurs reopens as `ready`/`buffered`; a dismissed one only counts the sighting. A
+  `SMELL` is a numeric id or a fingerprint prefix of at least four hex characters.
+- **Listing.** `list` shows open smells (`buffered`, `ready`, `promoted`) with their
+  evidence, ready first, then by count and recency; `--all` adds closed ones.
+- **Garbage collection.** `gc` deletes `resolved`/`dismissed` smells closed at least
+  `--closed-days` (default `30`) ago and `buffered` smells last seen at least
+  `--stale-days` (default `90`) ago. It never deletes `ready` or `promoted` smells.
+
+`list`, `promote`, `resolve`, and `gc` never create the store. Exit codes: `0` success,
+`2` usage error (unknown or ambiguous smell, invalid transition, invalid input or
+policy, no Git repository without `--state-dir`). `--json` emits `kepos-queue-v1`:
+
+```json
+{
+  "format": "kepos-queue-v1", "version": "0.1.0", "action": "add", "ok": true, "exit_code": 0,
+  "database": "/repo/.git/kepos/queue.sqlite3", "promote_threshold": 2,
+  "created": false, "previous_status": "buffered", "new_evidence": 1,
+  "item": {"id": 3, "fingerprint": "64bd5949a1c0e7f2", "kind": "duplicate-helper", "key": null,
+           "summary": "JSON envelope assembled by hand in each subcommand", "status": "ready",
+           "count": 2, "first_seen": "2026-11-28T06:00:00Z", "last_seen": "2026-11-28T07:30:00Z",
+           "closed_at": null, "ref": null, "note": null,
+           "evidence": [{"path": "src/app/cli.py", "line": 63}, {"path": "src/app/queue.py", "line": 40}]}
+}
+```
+
+`list` returns `counts` (per status) and `items`; `promote` and `resolve` return the
+changed `items`; `gc` returns `dry_run`, `removed` (each with a `reason` of `closed` or
+`stale`), and `remaining`. Errors print
+`{"format": "kepos-queue-v1", "ok": false, "exit_code": 2, "error": "..."}`.
+
+## The `harden` skill
+
+[`skills/harden/SKILL.md`](skills/harden/SKILL.md) turns a recurring mistake — a
+`ready` queue smell, a repeated review correction or gate failure — into structure,
+climbing a strict subtract-first ladder: (1) delete the dead or redundant state, or make
+the bad state unrepresentable in types or schema; (2) enforce it with a deterministic
+`kepos check`/`kepos ratchet`, compiler, or AST rule whose message names the
+replacement; (3) a behavioral test; (4) prose only for judgment that no tool can check.
+The new enforcement must fail on the real mistake first, run in the repository gate, and
+delete the `AGENTS.md` prose it supersedes in the same commit — never a Rule-to-Enforcer
+table.
 
 ## Development
 

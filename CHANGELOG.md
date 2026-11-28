@@ -4,6 +4,18 @@ All notable changes to `kepos` are documented in this file.
 
 ## Unreleased
 
+- `kepos queue add|list|promote|resolve|gc` buffers out-of-scope smells in a SQLite
+  queue at `<git-common-dir>/kepos/queue.sqlite3` (or `--state-dir`) shared by every
+  linked worktree, with WAL and `BEGIN IMMEDIATE` writes for concurrent workers,
+  fingerprint deduplication that counts recurrences and appends evidence locations, a
+  `buffered` → `ready` → `promoted`/`resolved`/`dismissed` lifecycle, and `--json`
+  (`kepos-queue-v1`) on every subcommand (`#4`).
+- `[queue].promote_threshold` (default `2`) sets how many sightings make a smell
+  `ready`; `kepos ratchet --init` now writes it into a generated `kepos.toml` (`#4`).
+- `skills/harden/SKILL.md`: the subtract-first structural elevation skill (delete or
+  make unrepresentable, then deterministic check, then behavioral test, prose only for
+  judgment) that deletes superseded `AGENTS.md` prose in the same change (`#4`).
+
 ## 0.1.0
 
 - Initial zero-runtime-dependency Python 3.11+ package with the `kepos` console script

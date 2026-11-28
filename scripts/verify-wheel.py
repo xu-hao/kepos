@@ -18,7 +18,7 @@ wheel = Path("dist") / f"kepos-{expected}-py3-none-any.whl"
 sdist = Path("dist") / f"kepos-{expected}.tar.gz"
 MODULES = (
     "__init__.py", "__main__.py", "check.py", "cli.py", "config.py", "measure.py", "models.py", "pyast.py",
-    "ratchet.py", "scan.py", "store.py", "suppressions.py", "tomlwrite.py", "tree.py",
+    "queue.py", "queue_cli.py", "ratchet.py", "scan.py", "store.py", "suppressions.py", "tomlwrite.py", "tree.py",
     *(f"friction/{name}.py" for name in (
         "__init__", "antigravity", "claude", "clock", "codex", "codexresults", "commands", "diffmarks",
         "findings", "gatelog", "gatesignatures", "githistory", "gitio", "ledger", "redact", "signals", "state",
@@ -52,6 +52,7 @@ with tarfile.open(sdist) as archive:
     for required in (
         "README.md", "LICENSE", "CHANGELOG.md", "AGENTS.md", "gardenia.toml", "kepos.toml", "pyproject.toml",
         "scripts/check", "scripts/verify-wheel.py", "tests/conftest.py", "src/kepos/__init__.py",
+        "skills/harden/SKILL.md",
     ):
         assert f"kepos-{expected}/{required}" in sdist_names, f"Missing from sdist: {required}"
 
@@ -83,9 +84,18 @@ with tempfile.TemporaryDirectory(prefix="kepos-wheel-") as tmpdir:
                    check=True, capture_output=True)
     subprocess.run([str(kepos_bin), "check"], cwd=workspace, env=env, check=True, capture_output=True)
 
+    state = root / "state"
+    for _ in range(2):
+        queued = subprocess.run([str(kepos_bin), "queue", "add", "duplicated helper", "--state-dir", str(state),
+                                 "--at", "src/big.py:2", "--json"], cwd=workspace, env=env,
+                                capture_output=True, text=True, check=True)
+    item = json.loads(queued.stdout)["item"]
+    assert item["status"] == "ready" and item["count"] == 2, item
+    assert item["evidence"] == [{"path": "src/big.py", "line": 2}], item
+
     # The installed scanner works outside Git with an explicit state directory and an isolated HOME.
     (root / "gate.log").write_text("FAILED tests/test_a.py::test_x - boom\n", encoding="utf-8")
-    scan_args = [str(kepos_bin), "scan", "--json", "--state-dir", str(root / "state"),
+    scan_args = [str(kepos_bin), "scan", "--json", "--state-dir", str(root / "scan-state"),
                  "--gate-log", str(root / "gate.log"), "--no-transcripts"]
     scanned = json.loads(subprocess.check_output(scan_args, cwd=workspace, env={**env, "HOME": str(root)}))
     assert scanned["format"] == "kepos-scan-v1" and scanned["processed"]["gate_logs"]["lines"] == 1, scanned

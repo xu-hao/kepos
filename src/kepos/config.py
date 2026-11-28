@@ -18,7 +18,7 @@ DEFAULT_SOURCE_PATTERNS = (
     "*.swift", "*.scala", "*.sh", "*.bash", "*.lua",
 )
 
-# Section name -> key -> (kind, default). kind is one of "limit", "patterns", "bool", "kinds",
+# Section name -> key -> (kind, default). kind is one of "limit", "count", "patterns", "bool", "kinds",
 # or "inside_globs" (patterns that cannot name anything outside the workspace).
 SCHEMA: dict[str, dict[str, tuple[str, Any]]] = {
     "context": {
@@ -45,6 +45,9 @@ SCHEMA: dict[str, dict[str, tuple[str, Any]]] = {
     "suppressions": {
         "kinds": ("kinds", SUPPRESSION_KINDS),
         "max_per_file": ("limit", 0),
+    },
+    "queue": {
+        "promote_threshold": ("count", 2),
     },
     "scan": {
         "gate_logs": ("inside_globs", ()),
@@ -137,13 +140,22 @@ def discover_root(start: Path) -> Path:
     return start
 
 
+# Integer kinds -> (minimum, description). Only a "limit" may be disabled with ``false``.
+INTEGER_KINDS = {"limit": (0, "a non-negative integer or false"), "count": (1, "a positive integer")}
+
+
+def _validate_integer(where: str, kind: str, value: Any) -> int | None:
+    if kind == "limit" and value is False:
+        return None
+    minimum, description = INTEGER_KINDS[kind]
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise KeposError(f"{where} must be {description}")
+    return value
+
+
 def _validate_value(where: str, kind: str, value: Any) -> Any:
-    if kind == "limit":
-        if value is False:
-            return None
-        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            raise KeposError(f"{where} must be a non-negative integer or false")
-        return value
+    if kind in INTEGER_KINDS:
+        return _validate_integer(where, kind, value)
     if kind == "bool":
         if not isinstance(value, bool):
             raise KeposError(f"{where} must be true or false")
