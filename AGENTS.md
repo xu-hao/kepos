@@ -2,7 +2,8 @@
 
 Keep this file limited to repository-wide guardrails; `kepos check` enforces its own
 always-loaded context budget on it. User-facing behavior is documented in
-[README.md](README.md) and changes are recorded in [CHANGELOG.md](CHANGELOG.md).
+[docs/](docs/index.md), summarized in [README.md](README.md), and changes are recorded
+in [CHANGELOG.md](CHANGELOG.md).
 
 - Keep `kepos` a zero-runtime-dependency Python 3.11+ package (standard library only).
 - Keep `kepos check` independent of `.git`: it reads only workspace files plus
