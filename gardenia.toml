@@ -1,9 +1,7 @@
 # Tracked repository profile.
 gate = "bash scripts/check"
-routing = "agroute"
-agcoord = "auto"
 claude_symlink = true
-tools = ["kepos"]
+tools = ["agrein", "agroute", "agcoord", "kepos"]
 
 [params.gardenia]
 changelog = true
