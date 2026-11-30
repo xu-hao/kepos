@@ -1,9 +1,10 @@
 # Tracked repository profile.
 gate = "bash scripts/check"
-cpu = 4
-memory_gb = 4
-no_overflow = true
 routing = "agroute"
 agcoord = "auto"
-docs_exemption = true
 claude_symlink = true
+tools = ["kepos"]
+
+[params.gardenia]
+changelog = true
+docs_exemption = true
