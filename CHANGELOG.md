@@ -2,7 +2,7 @@
 
 All notable changes to `kepos` are documented in this file.
 
-## Unreleased
+## 0.1.0 — 2026-12-01
 
 - `skills/prune/SKILL.md`: the subtraction and compaction skill. It audits bloated
   instructions and docs, compatibility shims, dead code, and tautological or mock-only
@@ -45,8 +45,6 @@ All notable changes to `kepos` are documented in this file.
 - `skills/harden/SKILL.md`: the subtract-first structural elevation skill (delete or
   make unrepresentable, then deterministic check, then behavioral test, prose only for
   judgment) that deletes superseded `AGENTS.md` prose in the same change (`#4`).
-
-## 0.1.0
 
 - Initial zero-runtime-dependency Python 3.11+ package with the `kepos` console script
   and `python -m kepos` (`#2`).
