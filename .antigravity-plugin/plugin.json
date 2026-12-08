@@ -1,7 +1,7 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "kepos",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Context budgets, structural and escape-hatch ratchets, friction scanning, and a shared smell queue for coding agents, with the harden and prune skills.",
   "displayName": "kepos",
   "author": {

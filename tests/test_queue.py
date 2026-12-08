@@ -54,7 +54,7 @@ def connect(repo: Path) -> closing[sqlite3.Connection]:
 def test_first_sighting_is_buffered_in_the_git_common_dir(tmp_path, capsys, monkeypatch) -> None:
     repo = init_repo(tmp_path / "repo")
     payload = add(repo, capsys, monkeypatch, "--at", "src/app.py:12")
-    assert payload["format"] == "kepos-queue-v1" and payload["version"] == "0.1.0"
+    assert payload["format"] == "kepos-queue-v1" and payload["version"] == "0.2.0"
     assert payload["action"] == "add" and payload["ok"] is True and payload["exit_code"] == 0
     assert payload["database"] == str(database(repo)) and payload["promote_threshold"] == 2
     assert payload["created"] is True and payload["previous_status"] is None and payload["new_evidence"] == 1

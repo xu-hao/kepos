@@ -43,7 +43,7 @@ argument-parsing errors (such as an unknown option) print only usage text.
 
 ```json
 {
-  "format": "kepos-check-v1", "version": "0.1.0", "root": "/repo", "config": "/repo/kepos.toml",
+  "format": "kepos-check-v1", "version": "0.2.0", "root": "/repo", "config": "/repo/kepos.toml",
   "ok": false, "exit_code": 1,
   "summary": {"files_scanned": 12, "context_files": 1, "violations": 1, "baselined": 2, "tightenable": 0},
   "violations": [{"rule": "function-lines", "category": "functions", "path": "src/app.py",
@@ -64,7 +64,7 @@ or `remove`), and `remaining_violations` (shaped like check violations).
 
 ```json
 {
-  "format": "kepos-scan-v1", "version": "0.1.0", "root": "/repo",
+  "format": "kepos-scan-v1", "version": "0.2.0", "root": "/repo",
   "state": "/repo/.git/kepos/watermarks.json", "mode": "incremental", "since": null,
   "ok": true, "exit_code": 0,
   "processed": {"git": {"commits": 3}, "gate_logs": {"files": 1, "lines": 40, "runs": 1},
@@ -91,7 +91,7 @@ sent.
 
 ```json
 {
-  "format": "kepos-queue-v1", "version": "0.1.0", "action": "add", "ok": true, "exit_code": 0,
+  "format": "kepos-queue-v1", "version": "0.2.0", "action": "add", "ok": true, "exit_code": 0,
   "database": "/repo/.git/kepos/queue.sqlite3", "promote_threshold": 2,
   "created": false, "previous_status": "buffered", "new_evidence": 1,
   "item": {"id": 3, "fingerprint": "64bd5949a1c0e7f2", "kind": "duplicate-helper", "key": null,

@@ -3,7 +3,7 @@
 Codebase self-examination, Rule-to-Enforcer elevation, size ratchets, and buffered
 gardening for coding agents.
 
-`kepos` 0.1.0 is a zero-dependency Python 3.11+ CLI (standard library only) plus two
+`kepos` 0.2.0 is a zero-dependency Python 3.11+ CLI (standard library only) plus two
 agent skills:
 
 - **`kepos check` / `kepos ratchet`**: a deterministic, `.git`-independent gate on
@@ -26,7 +26,7 @@ agent skills:
 
 ```bash
 uv tool install git+https://github.com/xu-hao/kepos   # or pipx install / pip install
-kepos --version                                       # kepos 0.1.0
+kepos --version                                       # kepos 0.2.0
 ```
 
 Then install the plugin with the `harden` and `prune` skills:

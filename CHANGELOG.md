@@ -2,7 +2,7 @@
 
 All notable changes to `kepos` are documented in this file.
 
-## Unreleased
+## 0.2.0 — 2026-12-08
 
 - `[context].ignore_managed_blocks` (default `true`) excludes well-formed, non-nested
   `<!-- <name>:begin -->` … `<!-- <name>:end -->` blocks (outside fenced code blocks) and
