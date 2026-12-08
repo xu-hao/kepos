@@ -76,6 +76,8 @@ def test_explicit_root_and_config(tmp_path, capsys, monkeypatch) -> None:
         ("[files]\nmax_lines = true\n", "files.max_lines"),
         ("[files]\ninclude = 'src/*.py'\n", "files.include"),
         ("[files]\nmaxlines = 3\n", "unknown key files.maxlines"),
+        ("[context]\nignore_managed_blocks = 'yes'\n", "context.ignore_managed_blocks"),
+        ("[context]\nignore_managed_blocks = 1\n", "context.ignore_managed_blocks"),
         ("[split_names]\nenabled = 'yes'\n", "split_names.enabled"),
         ("[suppressions]\nkinds = ['noqa', 'pylint']\n", "unknown suppression kinds"),
         ("files = 3\n", "[files] must be a table"),

@@ -13,6 +13,7 @@ All sections and keys are optional; unknown sections or keys are configuration e
 files = ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "SKILL.md"]  # add e.g. "docs/index.md"
 max_lines = 200
 max_bytes = 16384
+ignore_managed_blocks = true
 
 [files]
 include = [
@@ -59,6 +60,13 @@ path from the workspace root, and `**` spans directories.
 Files that agents load on every task, each held to `max_lines` and `max_bytes`. The
 default names match at any depth, so every `SKILL.md` is budgeted. Add index documents
 that are always loaded. Symlinks (such as `CLAUDE.md -> AGENTS.md`) are counted once.
+
+When `ignore_managed_blocks` is `true` (the default), well-formed, non-nested blocks
+delimited by standalone `<!-- <name>:begin -->` and `<!-- <name>:end -->` comment lines
+(`<name>` matching `[A-Za-z0-9][A-Za-z0-9._-]*`, outside fenced code blocks) and at most
+one adjacent blank separator line are excluded from both `max_lines` and `max_bytes`.
+Unclosed, orphan, mismatched, nested, or inline markers stay counted. Set
+`ignore_managed_blocks = false` to measure raw whole-file counts.
 
 (files)=
 ## `[files]`

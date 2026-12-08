@@ -60,4 +60,5 @@ def test_write_tables_refuses_when_isolation_fails(tmp_path) -> None:
 def test_default_template_is_valid_policy() -> None:
     data = tomllib.loads(default_template())
     assert set(data) == {"context", "files", "python", "split_names", "suppressions", "queue", "scan"}
+    assert data["context"]["ignore_managed_blocks"] is True
     assert data["queue"] == {"promote_threshold": 2}
