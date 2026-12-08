@@ -9,7 +9,7 @@ release yet, so install it from the repository:
 uv tool install git+https://github.com/xu-hao/kepos
 # or: pipx install git+https://github.com/xu-hao/kepos
 # or: pip install git+https://github.com/xu-hao/kepos
-kepos --version            # kepos 0.1.0
+kepos --version            # kepos 0.2.0
 python -m kepos --version  # same CLI as a module (pip installs)
 ```
 
