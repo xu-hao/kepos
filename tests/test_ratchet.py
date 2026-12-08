@@ -54,6 +54,7 @@ def test_init_creates_kepos_toml_with_defaults_when_missing(tmp_path, capsys, mo
     assert code == 0, out
     data = tomllib.loads((tmp_path / "kepos.toml").read_text(encoding="utf-8"))
     assert data["files"]["max_lines"] == 600 and data["context"]["max_bytes"] == 16384
+    assert data["context"]["ignore_managed_blocks"] is True
     assert data["ratchets"] == {"suppressions": {"m.py": {"noqa": 1}}}
     assert kepos(["check"], tmp_path, capsys, monkeypatch)[0] == 0
 
@@ -202,3 +203,25 @@ def test_unwritable_policy_directory_is_a_clean_error(tmp_path, capsys, monkeypa
         tmp_path.chmod(0o755)
     assert code == 2 and "cannot write ratchets" in err
     assert (tmp_path / "kepos.toml").read_bytes() == before
+
+
+def test_context_ratchet_uses_post_stripping_counts(tmp_path, capsys, monkeypatch) -> None:
+    write(tmp_path, "kepos.toml", "[context]\nmax_lines = 2\nmax_bytes = 10\n")
+    prose = "rule 1\nrule 2\nrule 3\nrule 4\n"
+    block = "\n<!-- tool:begin -->\n" + ("stamped line\n" * 10) + "<!-- tool:end -->\n"
+    write(tmp_path, "AGENTS.md", prose + block)
+    code, payload = kepos_json(["ratchet", "--init"], tmp_path, capsys, monkeypatch)
+    assert code == 0 and payload["written"] is True
+    assert _ratchets(tmp_path) == {"context": {"AGENTS.md": {"lines": 4, "bytes": len(prose)}}}
+
+    bigger_block = "\n<!-- tool:begin -->\n" + ("stamped line\n" * 30) + "<!-- tool:end -->\n"
+    write(tmp_path, "AGENTS.md", prose + bigger_block)
+    assert kepos(["check"], tmp_path, capsys, monkeypatch)[0] == 0
+
+    write(tmp_path, "AGENTS.md", prose + "rule 5\n" + bigger_block)
+    assert kepos(["check"], tmp_path, capsys, monkeypatch)[0] == 1
+
+    write(tmp_path, "AGENTS.md", "r1\nr2\n" + bigger_block)
+    code, tightened = kepos_json(["ratchet", "--tighten"], tmp_path, capsys, monkeypatch)
+    assert code == 0 and tightened["written"] is True
+    assert _ratchets(tmp_path) == {}

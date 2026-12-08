@@ -6,7 +6,7 @@
 
 | Rule | Measures |
 | --- | --- |
-| `context-lines`, `context-bytes` | Always-loaded context files ([`[context].files`](configuration.md#context): `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `SKILL.md` at any depth, plus any index docs you add). Symlinks such as `CLAUDE.md -> AGENTS.md` are counted once. |
+| `context-lines`, `context-bytes` | Always-loaded context files ([`[context].files`](configuration.md#context): `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `SKILL.md` at any depth, plus any index docs you add). Symlinks such as `CLAUDE.md -> AGENTS.md` are counted once. Well-formed `<!-- <name>:begin -->` … `<!-- <name>:end -->` blocks (and one adjacent blank separator line) are excluded when [`[context].ignore_managed_blocks`](configuration.md#context) is `true` (default). |
 | `file-lines`, `file-bytes` | Every source file matched by [`[files].include`](configuration.md#files) (Python, JS/TS, Go, Rust, Java, Kotlin, Ruby, PHP, C/C++, C#, Swift, Scala, shell, Lua by default). |
 | `function-lines` | Python function/method length from the `def` line to its last line (`ast`). Nested functions are measured separately as `outer.inner`. |
 | `function-branches` | Python branch complexity: each `if`/`elif`, `for`, `while`, `try`, `match`, and conditional expression counts 1; each extra `and`/`or` operand and each comprehension `if` counts 1. Nested functions and classes are excluded. |

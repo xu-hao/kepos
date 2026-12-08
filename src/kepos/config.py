@@ -25,6 +25,7 @@ SCHEMA: dict[str, dict[str, tuple[str, Any]]] = {
         "files": ("patterns", ("AGENTS.md", "CLAUDE.md", "GEMINI.md", "SKILL.md")),
         "max_lines": ("limit", 200),
         "max_bytes": ("limit", 16384),
+        "ignore_managed_blocks": ("bool", True),
     },
     "files": {
         "include": ("patterns", DEFAULT_SOURCE_PATTERNS),

@@ -2,6 +2,13 @@
 
 All notable changes to `kepos` are documented in this file.
 
+## Unreleased
+
+- `[context].ignore_managed_blocks` (default `true`) excludes well-formed, non-nested
+  `<!-- <name>:begin -->` … `<!-- <name>:end -->` blocks (outside fenced code blocks) and
+  at most one adjacent blank separator line from `context-lines` and `context-bytes`,
+  while keeping unclosed, orphan, mismatched, nested, and inline markers counted (`#20`).
+
 ## 0.1.0 — 2026-12-01
 
 - `skills/prune/SKILL.md`: the subtraction and compaction skill. It audits bloated
