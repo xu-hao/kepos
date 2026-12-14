@@ -1,6 +1,6 @@
-"""``kepos scan --enqueue``: record recurring findings in the worktree-shared ``kepos queue``.
+"""``kepos retro --backlog``: record recurring findings in the worktree-shared ``kepos backlog``.
 
-The queue counts every sighting it is given, so each mined occurrence is sent exactly
+The backlog counts every sighting it is given, so each mined occurrence is sent exactly
 once. The ids already sent are tracked by identity, which keeps them valid when
 ``--full`` rebuilds the counts. A resolved smell therefore reopens only when it
 actually happens again.
@@ -12,11 +12,11 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
+from kepos.backlog import Evidence, SmellBacklog
 from kepos.friction.ledger import MAX_SEEN, Ledger
 from kepos.models import KeposError
-from kepos.queue import Evidence, SmellQueue
 
-# Count-free wording: the queue keeps a smell's first summary and tracks the count itself.
+# Count-free wording: the backlog keeps a smell's first summary and tracks the count itself.
 SUMMARIES = {
     "fix-hotspot": "recurring fix and revert commits in {key}",
     "fixup-burst": "follow-up fixes land within a day of changes to {key}",
@@ -36,7 +36,7 @@ SUMMARIES = {
 
 
 def _location(pointer: dict[str, Any]) -> Evidence | None:
-    """Map an evidence pointer to the queue's ``path[:line]``; a bare commit has no location."""
+    """Map an evidence pointer to the backlog's ``path[:line]``; a bare commit has no location."""
 
     if "commit" in pointer:
         return Evidence(pointer["path"]) if pointer.get("path") else None
@@ -44,17 +44,17 @@ def _location(pointer: dict[str, Any]) -> Evidence | None:
     return Evidence(path, pointer.get("line")) if path else None
 
 
-def _record(queue: SmellQueue, item: dict[str, Any], sightings: int) -> bool:
-    """Add one finding's new sightings and return whether the smell is new to the queue."""
+def _record(backlog: SmellBacklog, item: dict[str, Any], sightings: int) -> bool:
+    """Add one finding's new sightings and return whether the smell is new to the backlog."""
 
     summary = SUMMARIES.get(item["kind"], "recurring friction: {key}").format(key=item["key"])
     locations = [where for where in map(_location, item["evidence"]) if where is not None]
-    return queue.add(item["kind"], summary, locations, key=item["key"], sightings=sightings).created
+    return backlog.add(item["kind"], summary, locations, key=item["key"], sightings=sightings).created
 
 
-def enqueue_findings(database: Path, findings: list[dict[str, Any]], ledger: Ledger,
+def backlog_findings(database: Path, findings: list[dict[str, Any]], ledger: Ledger,
                      sent: dict[str, list[str]], threshold: int) -> dict[str, Any]:
-    """Queue the occurrences of ``findings`` not sent before, updating ``sent`` as each lands."""
+    """Send the occurrences of ``findings`` not sent before to the backlog, updating ``sent`` as each lands."""
 
     totals: dict[str, Any] = {"database": str(database), "created": 0, "recurred": 0, "sightings": 0}
     pending = []
@@ -66,12 +66,12 @@ def enqueue_findings(database: Path, findings: list[dict[str, Any]], ledger: Led
     if not pending:
         return totals
     try:
-        with SmellQueue(database, threshold, create=True) as queue:
+        with SmellBacklog(database, threshold, create=True) as backlog:
             for item, fresh in pending:
-                created = _record(queue, item, len(fresh))
+                created = _record(backlog, item, len(fresh))
                 sent[item["id"]] = [*sent.get(item["id"], []), *fresh][-MAX_SEEN:]
                 totals["created" if created else "recurred"] += 1
                 totals["sightings"] += len(fresh)
     except (sqlite3.Error, OSError) as exc:
-        raise KeposError(f"{database}: cannot enqueue findings: {exc}") from exc
+        raise KeposError(f"{database}: cannot record findings in backlog: {exc}") from exc
     return totals

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from kepos import __version__
-from kepos.check import Report, classify, run_check, split_finding
+from kepos.gate import Report, classify, run_gate, split_finding
 from kepos.config import KEPOS_TOML, SCHEMA, Config
 from kepos.models import CATEGORIES, CATEGORY_METRICS, RATCHET_FORMAT, Baseline, KeposError
 from kepos.tomlwrite import toml_key, toml_value, write_tables
@@ -127,7 +127,7 @@ def default_template() -> str:
 
     lines = [
         "# kepos policy: always-loaded context budgets, structural ceilings, and escape-hatch ratchets.",
-        "# `kepos check` reads this file directly from the workspace tree; it never needs `.git`.",
+        "# `kepos gate` reads this file directly from the workspace tree; it never needs `.git`.",
     ]
     for section, keys in SCHEMA.items():
         lines.extend(["", f"[{section}]"])
@@ -154,7 +154,7 @@ def run_ratchet(root: Path, mode: str, *, reason: str | None = None, config_path
         raise KeposError(f"unknown ratchet mode {mode!r}")
     if mode == "allow-increase" and not (reason and reason.strip()):
         raise KeposError('--allow-increase requires a non-empty --reason "..."')
-    report = run_check(root, config_path)
+    report = run_gate(root, config_path)
     baseline, changes = plan_ratchet(report, mode, reason.strip() if reason else None)
     path, prefix, original = _target(root, report.config)
     result = RatchetResult(mode, report, baseline, changes, _remaining(report, baseline), path, dry_run=dry_run)

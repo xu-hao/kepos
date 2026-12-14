@@ -1,4 +1,4 @@
-"""Worktree-shared smell queue backed by SQLite in ``<git-common-dir>/kepos/queue.sqlite3``.
+"""Worktree-shared smell backlog backed by SQLite in ``<git-common-dir>/kepos/backlog.sqlite3``.
 
 Agents on focused tickets record out-of-scope smells here instead of fixing them
 mid-PR. Every linked worktree of a repository resolves the same database, writes
@@ -22,7 +22,7 @@ from typing import Any, Iterator, Literal, Sequence, overload
 
 from kepos.models import KeposError
 
-QUEUE_FILENAME = "queue.sqlite3"
+BACKLOG_FILENAME = "backlog.sqlite3"
 SCHEMA_VERSION = 1
 BUSY_TIMEOUT_SECONDS = 30.0
 
@@ -213,7 +213,7 @@ def _ensure_schema(conn: sqlite3.Connection, path: Path) -> None:
         if version == 0:
             _create_schema(conn)
         elif version != SCHEMA_VERSION:
-            raise KeposError(f"{path}: queue schema version {version} is not supported by this kepos "
+            raise KeposError(f"{path}: backlog schema version {version} is not supported by this kepos "
                              f"(expected {SCHEMA_VERSION})")
 
 
@@ -230,7 +230,7 @@ def _publish_new_database(path: Path) -> None:
         handle, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
         os.close(handle)
     except OSError as exc:
-        raise KeposError(f"cannot create the queue database in {path.parent}: {exc}") from exc
+        raise KeposError(f"cannot create the backlog database in {path.parent}: {exc}") from exc
     scratch = Path(name)
     try:
         conn = sqlite3.connect(scratch, isolation_level=None)
@@ -251,7 +251,7 @@ def _publish_new_database(path: Path) -> None:
         except FileExistsError:
             pass
         except OSError as exc:
-            raise KeposError(f"cannot publish the queue database {path}: {exc}") from exc
+            raise KeposError(f"cannot publish the backlog database {path}: {exc}") from exc
     finally:
         for leftover in (scratch, Path(f"{scratch}-wal"), Path(f"{scratch}-shm")):
             leftover.unlink(missing_ok=True)
@@ -280,11 +280,11 @@ def _connect(path: Path, create: bool) -> sqlite3.Connection:
         conn = sqlite3.connect(path, timeout=BUSY_TIMEOUT_SECONDS, isolation_level=None)
         _keep_wal_on_close(conn)
     else:
-        # An absent queue behaves as an empty one without writing anything to disk.
+        # An absent backlog behaves as an empty one without writing anything to disk.
         conn = sqlite3.connect(":memory:", isolation_level=None)
     try:
         if conn.execute("PRAGMA journal_mode = WAL").fetchone()[0] not in ("wal", "memory"):
-            raise KeposError(f"{path}: SQLite could not enable WAL journaling for the queue")
+            raise KeposError(f"{path}: SQLite could not enable WAL journaling for the backlog")
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.execute("PRAGMA foreign_keys = ON")
         _ensure_schema(conn, path)
@@ -294,8 +294,8 @@ def _connect(path: Path, create: bool) -> sqlite3.Connection:
     return conn
 
 
-class SmellQueue:
-    """A connection to one shared smell queue database."""
+class SmellBacklog:
+    """A connection to one shared smell backlog database."""
 
     def __init__(self, path: Path, promote_threshold: int, *, create: bool = False) -> None:
         if promote_threshold < 1:
@@ -307,7 +307,7 @@ class SmellQueue:
     def close(self) -> None:
         self.conn.close()
 
-    def __enter__(self) -> SmellQueue:
+    def __enter__(self) -> SmellBacklog:
         return self
 
     def __exit__(self, *_: object) -> None:
@@ -409,7 +409,7 @@ class SmellQueue:
             else:
                 raise KeposError(f"not a smell id or fingerprint prefix (4+ hex characters): {ref!r}")
             if len(rows) != 1:
-                problem = "no queued smell matches" if not rows else "ambiguous fingerprint prefix"
+                problem = "no backlog smell matches" if not rows else "ambiguous fingerprint prefix"
                 raise KeposError(f"{problem} {ref!r}")
             ids.append(rows[0][0])
         return list(dict.fromkeys(ids))
@@ -468,7 +468,7 @@ def _check_transition(smell: Smell, target: str, force: bool) -> None:
     if smell.status == "resolved":
         raise KeposError(f"smell {smell.id} is already resolved; it reopens automatically if it recurs")
     if smell.status == "dismissed":
-        raise KeposError(f"smell {smell.id} was dismissed; `kepos queue gc` forgets it after --closed-days")
+        raise KeposError(f"smell {smell.id} was dismissed; `kepos backlog gc` forgets it after --closed-days")
     if target == "promoted" and smell.status == "buffered" and not force:
         raise KeposError(f"smell {smell.id} is buffered ({smell.count} sighting(s)); "
                          "wait for it to recur or pass --force")

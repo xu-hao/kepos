@@ -9,7 +9,7 @@ import pytest
 
 from conftest import init_repo, kepos, write
 from kepos.friction.gatesignatures import parse_runs
-from scan_fixtures import by_kind, counts, scan
+from retro_fixtures import by_kind, counts, retro
 
 HEADER = "============================= test session starts ==============================\n"
 TEST_A = "pytest tests/test_a.py::test_a"
@@ -34,7 +34,7 @@ def passing() -> str:
 
 def gate(repo: Path, capsys, monkeypatch, *logs: Path, extra: tuple[str, ...] = ()) -> dict:
     flags = [flag for log in logs for flag in ("--gate-log", str(log))]
-    return scan(repo, capsys, monkeypatch, "--no-transcripts", *flags, *extra)
+    return retro(repo, capsys, monkeypatch, "--no-transcripts", *flags, *extra)
 
 
 def aged(path: Path, minutes: int) -> Path:
@@ -196,26 +196,26 @@ def test_literal_paths_with_glob_characters(repo, tmp_path, capsys, monkeypatch)
 
 
 def test_configured_globs_are_scanned(repo, capsys, monkeypatch) -> None:
-    write(repo, "kepos.toml", '[scan]\ngate_logs = ["artifacts/**/*.log"]\n')
+    write(repo, "kepos.toml", '[retro]\ngate_logs = ["artifacts/**/*.log"]\n')
     write(repo, "artifacts/ci/a.log", "src/a.py:1:1: E501 long\n")
     write(repo, "artifacts/b.log", "src/a.py:2:1: E501 long\n\n")
-    payload = scan(repo, capsys, monkeypatch, "--no-transcripts")
+    payload = retro(repo, capsys, monkeypatch, "--no-transcripts")
     assert by_kind(payload, "gate-failure")["lint E501 src/a.py"]["count"] == 2
 
 
 @pytest.mark.parametrize("pattern", ["/etc/*.log", "../other/*.log", "~/secrets.log", "a/../../b.log"])
 def test_configured_globs_cannot_leave_the_workspace(repo, capsys, monkeypatch, pattern: str) -> None:
-    write(repo, "kepos.toml", f'[scan]\ngate_logs = ["{pattern}"]\n')
-    code, _, err = kepos(["scan"], repo, capsys, monkeypatch)
+    write(repo, "kepos.toml", f'[retro]\ngate_logs = ["{pattern}"]\n')
+    code, _, err = kepos(["retro"], repo, capsys, monkeypatch)
     assert code == 2 and "inside the workspace" in err
 
 
 def test_configured_symlinks_out_of_the_workspace_are_skipped(repo, tmp_path, capsys, monkeypatch) -> None:
     outside = write(tmp_path, "private/outside.log", "FAILED tests/test_private.py::test_x\n")
-    write(repo, "kepos.toml", '[scan]\ngate_logs = ["logs/*.log"]\n')
+    write(repo, "kepos.toml", '[retro]\ngate_logs = ["logs/*.log"]\n')
     (repo / "logs").mkdir()
     (repo / "logs" / "link.log").symlink_to(outside)
-    payload = scan(repo, capsys, monkeypatch, "--no-transcripts", "--min-count", "1")
+    payload = retro(repo, capsys, monkeypatch, "--no-transcripts", "--min-count", "1")
     assert payload["findings"] == []
     assert any("outside the workspace" in note for note in payload["notes"])
 

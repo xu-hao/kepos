@@ -1,4 +1,4 @@
-"""kepos: codebase self-examination, size ratchets, and buffered gardening for coding agents."""
+"""kepos: quality gates, shrinking ratchets, retrospective mining, and a shared backlog for coding agents."""
 
 from __future__ import annotations
 

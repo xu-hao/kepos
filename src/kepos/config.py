@@ -47,10 +47,10 @@ SCHEMA: dict[str, dict[str, tuple[str, Any]]] = {
         "kinds": ("kinds", SUPPRESSION_KINDS),
         "max_per_file": ("limit", 0),
     },
-    "queue": {
+    "backlog": {
         "promote_threshold": ("count", 2),
     },
-    "scan": {
+    "retro": {
         "gate_logs": ("inside_globs", ()),
     },
 }

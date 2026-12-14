@@ -29,7 +29,7 @@ import sys
 import tempfile
 from typing import Any
 
-SKILLS = ("harden", "prune")
+SKILLS = ("harden", "refine")
 SKILL_IDS = {f"kepos:{name}" for name in SKILLS}
 PORTABLE = "plugin.json"
 CODEX_NATIVE = ".codex-plugin/plugin.json"

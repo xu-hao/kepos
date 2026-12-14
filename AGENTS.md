@@ -1,18 +1,18 @@
 # kepos contributor instructions
 
-Keep this file limited to repository-wide guardrails; `kepos check` enforces its own
+Keep this file limited to repository-wide guardrails; `kepos gate` enforces its own
 always-loaded context budget on it. User-facing behavior is documented in
 [docs/](docs/index.md), summarized in [README.md](README.md), and changes are recorded
 in [CHANGELOG.md](CHANGELOG.md).
 
 - Keep `kepos` a zero-runtime-dependency Python 3.11+ package (standard library only).
-- Keep `kepos check` independent of `.git`: it reads only workspace files plus
+- Keep `kepos gate` independent of `.git`: it reads only workspace files plus
   `kepos.toml` (or `[tool.kepos]` in `pyproject.toml`). Only stateful subcommands may
   resolve `<git-common-dir>/kepos/` through `kepos.store.resolve_kepos_store`.
 - Preserve the exit-code contract (`0` clean, `1` violation, `2` usage/config error)
-  and the versioned JSON formats (`kepos-check-v1`, `kepos-ratchet-v1`, `kepos-store-v1`,
-  `kepos-queue-v1`, `kepos-scan-v1`).
-- This repository dogfoods its own policy: `scripts/check` runs `kepos check`. Shrink
+  and the versioned JSON formats (`kepos-gate-v1`, `kepos-ratchet-v1`, `kepos-store-v1`,
+  `kepos-backlog-v1`, `kepos-retro-v1`).
+- This repository dogfoods its own policy: `scripts/check` runs `kepos gate`. Shrink
   or split code cohesively instead of raising `[ratchets]`; never add `*_part2`-style
   modules or inline suppressions to pass the gate.
 
@@ -64,7 +64,7 @@ pull request directly.
 
 <!-- kepos:begin -->
 Use the installed `kepos` plugin skills. Invoke `harden` when a mistake, review correction, revert, or gate
-failure recurs, when a `kepos queue` smell is ready, when an instruction describes something a tool could check,
-or when you notice a smell outside your current ticket (queue it instead of fixing it mid-change). Invoke `prune`
-when asked to simplify, compact, or garden the repository, or when instructions, docs, or code have bloated.
+failure recurs, when a `kepos backlog` smell is ready, when an instruction describes something a tool could check,
+or when you notice a smell outside your current ticket (add it to the backlog instead of fixing it mid-change).
+Invoke `refine` when asked to simplify, compact, or refine the repository, or when instructions, docs, or code have bloated.
 <!-- kepos:end -->

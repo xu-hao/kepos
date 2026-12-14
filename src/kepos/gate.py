@@ -8,7 +8,7 @@ from typing import Any
 
 from kepos import __version__
 from kepos.config import Config, load_config
-from kepos.models import CHECK_FORMAT, EXIT_OK, EXIT_VIOLATION, BaselineKey, Baseline, Measurement, Scan, rule_id
+from kepos.models import EXIT_OK, EXIT_VIOLATION, GATE_FORMAT, Baseline, BaselineKey, Measurement, Scan, rule_id
 from kepos.measure import scan_tree
 
 UNITS = {"lines": "lines", "bytes": "bytes", "branches": "branches", "symbols": "symbols"}
@@ -16,7 +16,7 @@ UNITS = {"lines": "lines", "bytes": "bytes", "branches": "branches", "symbols": 
 
 @dataclass
 class Report:
-    """Outcome of ``kepos check`` for one workspace."""
+    """Outcome of ``kepos gate`` for one workspace."""
 
     root: Path
     config: Config
@@ -105,7 +105,7 @@ def evaluate(root: Path, config: Config, scan: Scan) -> Report:
     return report
 
 
-def run_check(root: Path, config_path: Path | None = None) -> Report:
+def run_gate(root: Path, config_path: Path | None = None) -> Report:
     config = load_config(root, config_path)
     return evaluate(root, config, scan_tree(root, config))
 
@@ -128,7 +128,7 @@ def describe(item: dict[str, Any]) -> str:
 def report_json(report: Report) -> dict[str, Any]:
     config = report.config
     return {
-        "format": CHECK_FORMAT,
+        "format": GATE_FORMAT,
         "version": __version__,
         "root": str(report.root),
         "config": None if config.source is None else str(config.source),

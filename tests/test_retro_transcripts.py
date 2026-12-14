@@ -10,7 +10,7 @@ import pytest
 from conftest import init_repo
 from kepos.friction.commands import expected_failure, signature
 from kepos.friction.signals import classify_correction
-from scan_fixtures import Antigravity, Claude, Codex, by_kind, counts, jsonl, scan
+from retro_fixtures import Antigravity, Claude, Codex, by_kind, counts, jsonl, retro
 
 
 @pytest.fixture
@@ -19,7 +19,7 @@ def repo(tmp_path: Path) -> Path:
 
 
 def signals(repo: Path, capsys, monkeypatch, *args: str) -> dict[tuple[str, str], int]:
-    return counts(scan(repo, capsys, monkeypatch, "--min-count", "1", *args))
+    return counts(retro(repo, capsys, monkeypatch, "--min-count", "1", *args))
 
 
 @pytest.mark.parametrize(
@@ -98,7 +98,7 @@ def test_claude_failures_retries_loops_and_edit_retries(repo, capsys, monkeypatc
         *agent.tool("WebSearch", {"query": "x"}, "Error: rate limited after 30 seconds", error=True),
         *agent.bash("grep -r nothing .", 1),
     ])
-    payload = scan(repo, capsys, monkeypatch, "--min-count", "1")
+    payload = retro(repo, capsys, monkeypatch, "--min-count", "1")
     found = counts(payload)
     assert found[("command-failure", "pytest")] == 3
     assert found[("command-retry", "pytest")] == 2, "a success clears the retry memory"
@@ -115,7 +115,7 @@ def test_claude_failures_retries_loops_and_edit_retries(repo, capsys, monkeypatc
 def test_heredoc_bodies_stay_out_of_command_excerpts(repo, capsys, monkeypatch) -> None:
     agent = Claude(repo)
     jsonl(agent.path(), agent.bash("cat > notes.txt <<'EOF'\nprivate body text\nEOF\nmake notes", 2, "boom"))
-    payload = scan(repo, capsys, monkeypatch, "--min-count", "1")
+    payload = retro(repo, capsys, monkeypatch, "--min-count", "1")
     [finding] = payload["findings"]
     assert finding["evidence"][0]["command"] == "cat > notes.txt <<'EOF' make notes"
     assert "private body text" not in Path(payload["state"]).read_text()
@@ -133,7 +133,7 @@ def test_claude_user_corrections_skip_the_task_and_injected_text(repo, capsys, m
             agent.user("This session is being continued; don't repeat yourself"),
             agent.user("thanks, ship it"),
         ])
-    payload = scan(repo, capsys, monkeypatch, "--min-count", "1")
+    payload = retro(repo, capsys, monkeypatch, "--min-count", "1")
     assert counts(payload) == {("user-correction", "wrong-result"): 2}
     assert payload["findings"][0]["evidence"][0]["excerpt"] == "no, that is wrong"
 
@@ -229,7 +229,7 @@ def test_a_call_and_its_result_may_straddle_two_scans(repo, capsys, monkeypatch)
     path = jsonl(agent.path(), [call])
     assert signals(repo, capsys, monkeypatch) == {}
     jsonl(path, [result], append=True)
-    payload = scan(repo, capsys, monkeypatch, "--min-count", "1")
+    payload = retro(repo, capsys, monkeypatch, "--min-count", "1")
     assert counts(payload) == {("command-failure", "make slow"): 1}
     assert payload["processed"]["transcripts"] == {"files": 1, "records": 1}
 
@@ -287,6 +287,6 @@ def test_state_keeps_only_in_scope_files(repo, tmp_path, capsys, monkeypatch) ->
     inside, foreign = Codex(repo, session="in"), Codex(tmp_path, session="out")
     jsonl(inside.path(), [inside.meta()])
     jsonl(foreign.path(), [foreign.meta(), *foreign.shell("make foreign", 2)])
-    state = Path(scan(repo, capsys, monkeypatch)["state"])
+    state = Path(retro(repo, capsys, monkeypatch)["state"])
     files = json.loads(state.read_text())["transcripts"]["files"]
     assert [Path(name).name for name in files] == ["rollout-in.jsonl"]

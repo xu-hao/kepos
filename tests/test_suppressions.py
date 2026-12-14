@@ -11,7 +11,7 @@ from kepos.suppressions import count_text
 def _counts(tmp_path, capsys, monkeypatch, relpath: str, content: str, policy: str = "") -> dict[str, int]:
     write(tmp_path, "kepos.toml", policy)
     write(tmp_path, relpath, textwrap.dedent(content))
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     found = {v["metric"]: v["value"] for v in payload["violations"] if v["category"] == "suppressions"}
     assert code == (1 if payload["violations"] else 0)
     return found

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "kepos"
 dynamic = ["version"]
-description = "Context budgets, anti-gaming structural ceilings, and escape-hatch ratchets for coding agents."
+description = "Quality gates, one-way shrinking ratchets, retrospective mining, and a shared backlog for coding agents."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

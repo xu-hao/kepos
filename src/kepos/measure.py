@@ -162,7 +162,7 @@ def _parse_python(scan: Scan, relpath: str, text: str) -> ast.Module | None:
 
 
 def count_suppressions(relpath: str, text: str) -> Counter[str]:
-    """Count one source file's inline suppressions exactly as ``kepos check`` does."""
+    """Count one source file's inline suppressions exactly as ``kepos gate`` does."""
 
     if relpath.endswith(PYTHON_SUFFIXES):
         try:

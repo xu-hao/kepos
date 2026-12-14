@@ -13,7 +13,7 @@ from kepos.friction.gatesignatures import parse_runs
 from kepos.friction.redact import safe_text
 from kepos.friction.signals import error_line
 from kepos.friction.workspace import Workspace
-from scan_fixtures import Claude, commit, jsonl, queued, scan
+from retro_fixtures import Claude, backlogged, commit, jsonl, retro
 
 # Assembled at runtime so no credential-shaped literal is committed.
 PEM = "PRIVATE " + "KEY"
@@ -61,7 +61,7 @@ def test_labelled_secrets_and_identities_are_redacted(text: str, secret: str) ->
 @pytest.mark.parametrize(
     "text",
     ["commit 9b4f94ac0c36aed8ed5fe761ac15ff1e05353cd4",
-     "tests/test_scan_gatelogs.py::test_configured_symlinks_out_of_the_workspace_are_skipped",
+     "tests/test_retro_gatelogs.py::test_configured_symlinks_out_of_the_workspace_are_skipped",
      "session 49848547-5d3e-4143-b30e-2bff2deb0306", "max_tokens exceeded", "3 passed: 12 bypass=off"],
 )
 def test_ordinary_identifiers_survive(text: str) -> None:
@@ -120,13 +120,13 @@ def test_no_secret_survives_any_scan_output(tmp_path: Path, capsys, monkeypatch)
         records.append(agent.user(f"no, use {key} instead\x1b[0m"))
         records += agent.tool(f"mcp__x__{token}", {}, f"Error: {key}", error=True)
     jsonl(agent.path(), records)
-    args = ["--gate-log", str(log), "--min-count", "1", "--enqueue"]
-    payload = scan(repo, capsys, monkeypatch, *args)
-    _, table, _ = kepos(["scan", *args, "--full", "--limit", "100"], repo, capsys, monkeypatch)
+    args = ["--gate-log", str(log), "--min-count", "1", "--backlog"]
+    payload = retro(repo, capsys, monkeypatch, *args)
+    _, table, _ = kepos(["retro", *args, "--full", "--limit", "100"], repo, capsys, monkeypatch)
     store = repo / ".git" / "kepos"
-    smells = queued(repo, capsys, monkeypatch)
+    smells = backlogged(repo, capsys, monkeypatch)
     assert len(smells) >= len(payload["findings"]) > 0
-    database = "".join(path.read_bytes().decode("latin-1") for path in store.glob("queue.sqlite3*"))
+    database = "".join(path.read_bytes().decode("latin-1") for path in store.glob("backlog.sqlite3*"))
     assert token not in database and key not in database
     outputs = [str(payload), table, (store / "watermarks.json").read_text(), str(smells)]
     assert {item["source"] for item in payload["findings"]} == {"git", "gate", "transcript"}

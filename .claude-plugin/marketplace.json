@@ -1,6 +1,6 @@
 {
   "name": "kepos",
-  "description": "Context budgets, structural and escape-hatch ratchets, friction scanning, and a shared smell queue for coding agents, with the harden and prune skills.",
+  "description": "Quality gates, one-way shrinking ratchets, retrospective friction mining, and a shared smell backlog for coding agents, with the harden and refine skills.",
   "owner": {
     "name": "kepos contributors"
   },
@@ -8,7 +8,7 @@
     {
       "name": "kepos",
       "source": "./",
-      "description": "Context budgets, structural and escape-hatch ratchets, friction scanning, and a shared smell queue for coding agents, with the harden and prune skills."
+      "description": "Quality gates, one-way shrinking ratchets, retrospective friction mining, and a shared smell backlog for coding agents, with the harden and refine skills."
     }
   ]
 }

@@ -1,4 +1,4 @@
-"""Render ledger clusters as ``kepos-scan-v1`` findings and a terminal table."""
+"""Render ledger clusters as ``kepos-retro-v1`` findings and a terminal table."""
 
 from __future__ import annotations
 

@@ -31,7 +31,7 @@ here, name, args = Path(sys.argv[0]).parent, Path(sys.argv[0]).name, sys.argv[1:
 with (here / "calls.jsonl").open("a") as log:
     log.write(json.dumps({"cli": name, "args": args, "env": dict(os.environ)}) + "\\n")
 visible = here / "visible"
-skills = visible.read_text().split() if visible.exists() else ["harden", "prune"]
+skills = visible.read_text().split() if visible.exists() else ["harden", "refine"]
 if name == "claude":
     print(json.dumps({"success": True, "provides": {"skills": [f"kepos:{s}" for s in skills]}}))
 elif name == "agy" and args[1] == "validate":
@@ -96,8 +96,8 @@ def test_package_version_bump_flags_every_manifest(checkout: Path) -> None:
     assert result.stdout.count("version must be '0.3.0'") == len(MANIFESTS)
 
 
-def _drop_prune(root: Path) -> None:
-    (root / "skills" / "prune" / "SKILL.md").unlink()
+def _drop_refine(root: Path) -> None:
+    (root / "skills" / "refine" / "SKILL.md").unlink()
 
 
 def _add_skill(root: Path) -> None:
@@ -119,15 +119,15 @@ DRIFT: dict[str, tuple[Callable[[Path], object], str]] = {
                ".antigravity-plugin/plugin.json: license must be 'MIT'"),
     "invalid-json": (lambda root: (root / "plugin.json").write_text("{", encoding="utf-8"),
                      "plugin.json: cannot read JSON"),
-    "skill-name": (lambda root: replace(root / "skills/prune/SKILL.md", "name: prune", "name: pruner"),
-                   "skills/prune/SKILL.md: name must be 'prune'"),
-    "missing-skill": (_drop_prune, "skills/prune/SKILL.md: missing file"),
-    "extra-skill": (_add_skill, "skills/: directories must be ['harden', 'prune']"),
-    "yaml-colon": (lambda root: replace(root / "skills/prune/SKILL.md", "description: Use", "description: Use: "),
-                   "skills/prune/SKILL.md: quote the description"),
-    "long-description": (lambda root: replace(root / "skills/prune/SKILL.md", "description: Use",
+    "skill-name": (lambda root: replace(root / "skills/refine/SKILL.md", "name: refine", "name: refiner"),
+                   "skills/refine/SKILL.md: name must be 'refine'"),
+    "missing-skill": (_drop_refine, "skills/refine/SKILL.md: missing file"),
+    "extra-skill": (_add_skill, "skills/: directories must be ['harden', 'refine']"),
+    "yaml-colon": (lambda root: replace(root / "skills/refine/SKILL.md", "description: Use", "description: Use: "),
+                   "skills/refine/SKILL.md: quote the description"),
+    "long-description": (lambda root: replace(root / "skills/refine/SKILL.md", "description: Use",
                                               "description: Use " + "x" * 1024),
-                         "skills/prune/SKILL.md: description must be one line"),
+                         "skills/refine/SKILL.md: description must be one line"),
     "missing-snippet": (lambda root: (root / "AGENTS.snippet.md").unlink(), "AGENTS.snippet.md: missing or empty"),
 }
 

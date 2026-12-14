@@ -1,5 +1,5 @@
 # kepos policy for this repository (dogfooded by `scripts/check`).
-# `kepos check` reads this file directly from the workspace tree; it never needs `.git`.
+# `kepos gate` reads this file directly from the workspace tree; it never needs `.git`.
 
 [context]
 files = ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "SKILL.md"]

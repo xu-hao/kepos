@@ -1,39 +1,68 @@
 # kepos
 
-Codebase self-examination, Rule-to-Enforcer elevation, size ratchets, and buffered
-gardening for coding agents.
+Quality gates, one-way shrinking ratchets, retrospective friction mining, and a shared
+smell backlog for repositories where coding agents work.
 
-`kepos` 0.2.0 is a zero-dependency Python 3.11+ CLI (standard library only) plus two
-agent skills:
+`kepos` (`0.2.0`) is a zero-dependency Python 3.11+ CLI (standard library only) paired
+with two agent skills (`harden` and `refine`).
 
-- **`kepos check` / `kepos ratchet`**: a deterministic, `.git`-independent gate on
-  always-loaded context budgets, anti-gaming structural ceilings, and inline
-  escape-hatch ratchets, with a tracked baseline that lets legacy excess shrink but
-  never grow.
-- **`kepos scan`**: an incremental miner of recurring friction in Git history, gate
-  logs, and this repository's agent transcripts, without calling a model.
-- **`kepos queue`**: a deduplicating smell buffer shared by every worktree of a
-  repository.
-- **[`harden`](https://github.com/xu-hao/kepos/blob/main/skills/harden/SKILL.md)**:
-  elevates recurring mistakes into structure and deletes the prose it replaces.
-- **[`prune`](https://github.com/xu-hao/kepos/blob/main/skills/prune/SKILL.md)**:
-  removes bloated instructions, deadwood, and hollow tests with proof, then ratchets
-  the smaller footprint in.
+## Why `kepos` exists alongside Ruff, mypy, and ESLint
+
+Keep your existing linters, type checkers, and test runners — they check syntax, style,
+types, and runtime behavior. `kepos` sits beside them to catch the **agent-specific
+shortcuts and drift** that ordinary linters do not guard:
+
+- **Inline suppression creep:** agents silencing failures with `# noqa`, `# type: ignore`,
+  `pytest.skip`, `pytest.xfail`, `eslint-disable`, or `@ts-ignore` instead of fixing root
+  causes.
+- **Always-loaded prompt bloat:** `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `SKILL.md`
+  accumulating long prose rules that tax every future agent turn.
+- **Lazy split workarounds:** dodging file-size ceilings by creating `cli_part2.py`,
+  `helpers2.py`, or `utils_2.py` instead of extracting cohesive modules, or letting
+  functions and classes grow unchecked.
+- **Legacy adoption without inline ignores:** `kepos ratchet` records existing oversized
+  files or legacy suppressions once in `kepos.toml` as **one-way (shrinking) overrides** —
+  legacy debt can shrink over time, never grow.
+- **Repeated cross-session fumbles:** `kepos retro` mines past Git commits, CI/test logs,
+  and workspace-confined agent transcripts offline so recurring pain turns into backlog
+  items and permanent fixes.
+
+## Two separate loops
+
+`kepos` separates pass/fail CI enforcement from offline learning so retrospective mining
+never blocks a build or dirties your working tree:
+
+| Loop | Commands & skills | What it reads | What it writes | Tracked vs. local | When to run |
+| --- | --- | --- | --- | --- | --- |
+| **1. Quality Gate** | `kepos gate`, `kepos ratchet` | Current workspace files + `kepos.toml` (never reads `.git`) | `[ratchets]` in `kepos.toml` (only via `kepos ratchet`) | **Committed** in Git | Every local check & CI run (`gate`); after cleanups (`ratchet --tighten`) |
+| **2. Retrospective & Backlog** | `kepos retro`, `kepos backlog`, `harden`, `refine` | Past Git history, opted-in gate logs, workspace-confined agent transcripts | `.git/kepos/watermarks.json` and `.git/kepos/backlog.sqlite3` | **Local only** (untracked, shared across worktrees) | Periodically / after sprints (`retro --backlog`), mid-ticket (`backlog add`), and during `harden` / `refine` |
+
+- **`kepos gate`** is a deterministic pass/fail gate (`0` clean, `1` violation, `2`
+  usage/config error).
+- **`kepos retro`** is **not** a code linter: it calls no LLM and no network service,
+  mines historical patterns deterministically, and always exits `0` (or `2` on invalid
+  flags/config).
+- **[`harden`](https://github.com/xu-hao/kepos/blob/main/skills/harden/SKILL.md)** turns
+  a recurring mistake or `ready` backlog smell into a type, schema, gate check, or test
+  and deletes the `AGENTS.md` prose it replaces.
+- **[`refine`](https://github.com/xu-hao/kepos/blob/main/skills/refine/SKILL.md)** removes
+  bloated instructions, dead code, stale shims, and hollow mock-only tests with proof,
+  then locks the smaller footprint in with `kepos ratchet --tighten`.
 
 ## Install
 
-`kepos` has no published release yet; install the CLI from the repository:
+`kepos` is pre-PyPI (`0.2.0`); install the CLI directly from Git:
 
 ```bash
 uv tool install git+https://github.com/xu-hao/kepos   # or pipx install / pip install
 kepos --version                                       # kepos 0.2.0
 ```
 
-Then install the plugin with the `harden` and `prune` skills:
+Install the plugin so your coding agent gets the `harden` and `refine` skills:
 
 ```bash
 # Claude Code
-claude plugin install kepos --marketplace xu-hao/kepos
+claude plugin marketplace add xu-hao/kepos && claude plugin install kepos@kepos
 # Codex
 codex plugin marketplace add xu-hao/kepos && codex plugin add kepos@kepos
 # Antigravity
@@ -42,34 +71,41 @@ agy plugin install https://github.com/xu-hao/kepos
 gemini extensions install https://github.com/xu-hao/kepos
 ```
 
-Add [`AGENTS.snippet.md`](https://github.com/xu-hao/kepos/blob/main/AGENTS.snippet.md)
-to your project's agent instructions so agents know when to use the skills.
+Paste [`AGENTS.snippet.md`](https://github.com/xu-hao/kepos/blob/main/AGENTS.snippet.md)
+into your project's `AGENTS.md` (or `CLAUDE.md` / `GEMINI.md`) so agents know when to
+invoke `harden` and `refine`.
 
 ## Quick start
 
 ```bash
-kepos check               # budgets and ceilings, from kepos.toml or the defaults
-kepos ratchet --init      # record legacy excess once; it can only shrink from here
-kepos ratchet --tighten   # lock in a cleanup
+# Loop 1: Quality Gate
+kepos gate                # check context budgets, structure ceilings, split names, suppressions
+kepos ratchet --init      # baseline existing legacy excess once so it can only shrink
+kepos ratchet --tighten   # lower or remove baseline overrides after a cleanup
 
-kepos scan --enqueue      # mine new friction and queue what recurs
-kepos queue add "duplicated JSON envelope" --kind duplicate-helper --at src/app/cli.py:63
-kepos queue list          # ready smells first
+# Loop 2: Retrospective & Backlog
+kepos retro               # rank recurring friction across commits, gate logs, and transcripts
+kepos retro --backlog     # send recurring findings into the shared worktree backlog
+kepos backlog add "duplicated JSON envelope" --kind duplicate-helper --at src/app/cli.py:63
+kepos backlog list        # view open smells, ready-to-fix items first
 ```
 
-Exit codes are `0` (clean), `1` (violation), and `2` (usage or configuration error).
-Every command has a versioned `--json` output.
+Every command supports `--help` and emits a versioned `--json` envelope.
 
 ## Documentation
 
-The docs are built with Sphinx and MyST from
-[`docs/`](https://github.com/xu-hao/kepos/tree/main/docs), configured for Read the Docs
-by `.readthedocs.yaml`:
+Full documentation lives in [`docs/`](https://github.com/xu-hao/kepos/tree/main/docs)
+(built with Sphinx and MyST):
 
-- [Quickstart](https://github.com/xu-hao/kepos/blob/main/docs/quickstart.md)
-- [Skills and plugins](https://github.com/xu-hao/kepos/blob/main/docs/skills.md)
-- [Command reference](https://github.com/xu-hao/kepos/blob/main/docs/cli.md)
-- [Configuration](https://github.com/xu-hao/kepos/blob/main/docs/configuration.md)
+- [Quickstart](https://github.com/xu-hao/kepos/blob/main/docs/quickstart.md) — adopting
+  the gate, a Day 1 → Day 10 → Day 30 `kepos ratchet` walkthrough, and sample
+  `kepos retro` output
+- [Command reference](https://github.com/xu-hao/kepos/blob/main/docs/cli.md) — plain-English
+  guides and flags for `gate`, `ratchet`, `retro`, `backlog`, and `store`
+- [Configuration](https://github.com/xu-hao/kepos/blob/main/docs/configuration.md) —
+  `kepos.toml` / `[tool.kepos]` defaults and `[ratchets]` tables
+- [Skills and plugins](https://github.com/xu-hao/kepos/blob/main/docs/skills.md) — how
+  `harden` and `refine` close the loop
 - [Rules, exit codes, state, and JSON formats](https://github.com/xu-hao/kepos/blob/main/docs/reference.md)
 - [Changelog](https://github.com/xu-hao/kepos/blob/main/CHANGELOG.md)
 
@@ -81,7 +117,6 @@ pip install -e ".[dev]"
 bash scripts/check
 ```
 
-`scripts/check` runs `ruff`, `mypy`, `pytest`, `kepos check` on this repository,
-`scripts/check-plugins.py` (which also validates with each installed host CLI, from
-temporary home directories), a warning-free Sphinx build, `python -m build`, and
-`scripts/verify-wheel.py`.
+`scripts/check` runs `ruff`, `mypy`, `pytest`, `kepos gate` on this repository,
+`scripts/check-plugins.py` (including isolated native host validation for installed agent
+CLIs), a warning-free Sphinx HTML build, `python -m build`, and `scripts/verify-wheel.py`.
