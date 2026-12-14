@@ -131,10 +131,10 @@ like every other file.
 
 ## Loop 2: Run a Retrospective & Triage the Backlog (`kepos retro` + `kepos backlog`)
 
-Unlike `kepos gate`, **`kepos retro` is not a linter** and never fails CI. It mines
-*past* Git commits, opted-in test/CI logs, and local agent session transcripts for
+Unlike `kepos gate`, **`kepos retro` is not a linter** and never fails CI. By default it
+mines *past* Git commits, opted-in test/CI logs, and local agent session transcripts for
 patterns that keep repeating (at least `2` occurrences by default), using deterministic
-offline heuristics — no LLM calls and no network access.
+offline heuristics — no LLM calls and no network access unless you opt in with `--llm`.
 
 Run a retrospective in your repository:
 
@@ -214,3 +214,20 @@ How to read that table:
    - Use **[`refine`](skills.md#refine)** when instructions, docs, shims, or modules have
      bloated — prove each removal safe, run `kepos ratchet --tighten`, and resolve the
      backlog items you cleaned up.
+
+### Optional: Opt-in LLM rules & discovery (`kepos retro --llm`)
+
+When you want to track natural-language judgment lessons that deterministic regexes cannot
+express, add [`[[retro.rules]]`](configuration.md#retro-rules) to `kepos.toml` and point
+`~/.config/kepos/config.toml` at one or more [LLM backends](configuration.md#llm-backends)
+(`agy`, `claude`, `codex`, `openai-compat`, or `command` with ordered failover):
+
+```bash
+kepos retro --llm --llm-dry-run          # preview exact redacted batches & prompts first
+kepos retro --llm --backlog              # evaluate [[retro.rules]] + discover candidate rules
+kepos retro --llm --rules-only           # evaluate existing [[retro.rules]] only
+```
+
+Grounded rule hits surface on their **1st occurrence** (`kind = "rule:<id>"`), and
+uncovered friction prints as ready-to-paste `[[retro.rules]]` TOML blocks (`origin =
+"learned"`) you can review and commit into `kepos.toml`.

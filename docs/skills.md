@@ -25,8 +25,12 @@ rung that prevents the entire class of mistake:
 2. **Deterministic check:** enforce it in `kepos gate` / `kepos ratchet`, type-checker
    settings, or a linter/AST rule whose failure message names what to write instead.
 3. **Behavioral test:** test the real behavior at a public boundary.
-4. **Prose, for human judgment only:** keep one concise line in the most local file loaded
-   when needed — never add `AGENTS.md` prose for anything rungs 1–3 can check.
+4. **Prose or learned retro rule, for human judgment only:** keep one concise line in the
+   most local file loaded when needed, or commit a tracked
+   [`[[retro.rules]]`](configuration.md#retro-rules) entry for `kepos retro --llm` — never
+   add `AGENTS.md` prose for anything rungs 1–3 can check. When a `rule:<id>` or
+   `candidate-rule` smell becomes mechanically checkable, promote it to rungs 1–3 and
+   delete the rule.
 
 Before landing, `harden` proves the new check fails on the real mistake, wires it into
 the repository gate, deletes every superseded instruction line in the same commit, and
@@ -39,11 +43,12 @@ fires when you ask an agent to simplify, compact, or refine a repository, when
 `AGENTS.md`/`SKILL.md`/docs have grown bloated, or when `kepos gate` reports `baselined`
 or `tightenable` legacy excess:
 
-1. **Measure** with `kepos gate --json`, `kepos retro --backlog`, `kepos backlog list
-   --json`, and line/byte counts of always-loaded context files.
+1. **Measure** with `kepos gate --json`, `kepos retro --backlog` (or `--llm --backlog`
+   when configured), `kepos backlog list --json`, and line/byte counts of always-loaded
+   context files.
 2. **Subtract**, starting with always-loaded context: stale or redundant instructions
-   (routing enforceable rules to `harden`), duplicated docs, dead code and unused shims,
-   and tautological mock-only tests.
+   (routing enforceable rules to `harden`), superseded `[[retro.rules]]`, duplicated docs,
+   dead code and unused shims, and tautological mock-only tests.
 3. **Prove** every removal safe by searching all dynamic/config/CLI call paths, keeping
    cohesive commits, and confirming public-boundary tests fail when behavior breaks.
    Published API or format removals always require owner approval.

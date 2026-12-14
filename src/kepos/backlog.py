@@ -35,8 +35,8 @@ LIST_ORDER = (
     "WHEN 'resolved' THEN 3 ELSE 4 END, count DESC, last_seen DESC, id"
 )
 
-KIND_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-MAX_KIND = 40
+KIND_PATTERN = re.compile(r"^(?:rule:)?[a-z0-9]+(?:-[a-z0-9]+)*$")
+MAX_KIND = 80
 MAX_TEXT = 500
 
 SCHEMA_SQL = (

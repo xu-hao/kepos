@@ -26,7 +26,7 @@ For a single recurring mistake, use `harden` instead.
 
 ```bash
 kepos gate --json         # violations, baselined legacy excess, tightenable entries
-kepos retro --backlog     # record new recurring friction in the shared backlog
+kepos retro --backlog     # record new recurring friction in the shared backlog (add --llm if configured)
 kepos backlog list --json # deduplicated smells with evidence, ready first
 git ls-files '*AGENTS.md' '*CLAUDE.md' '*GEMINI.md' '*SKILL.md' | xargs wc -lc
 ```
@@ -42,8 +42,9 @@ Start with always-loaded context: every agent pays for it on every task.
 
 **Instructions** (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `SKILL.md`, index docs)
 
-- A rule a tool can check: hand it to `harden`, and delete the line in the change
-  that adds the enforcement. Never delete an enforceable rule that nothing enforces.
+- A rule a tool can check: hand it to `harden`, and delete the line (or superseded
+  `[[retro.rules]]` entry) in the change that adds the enforcement. Never delete an
+  enforceable rule that nothing enforces.
 - Stale: it names a command, path, flag, file, or tool that no longer exists. Verify
   each one; repeated `command-failure` or `user-correction` findings often lead here.
 - Redundant: restates the README or docs, repeats another instruction file, narrates

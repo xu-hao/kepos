@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from kepos.friction.ledger import Ledger, score
+from kepos.friction.ledger import LLM_RULE_SOURCE, Ledger, score
 from kepos.friction.redact import safe_text
 
 TITLE_WIDTH = 78
@@ -27,9 +27,20 @@ TITLES = {
 }
 
 
+def _rule_title(key: str, cluster: dict[str, Any]) -> str:
+    description = cluster.get("meta", {}).get("description")
+    count = cluster["count"]
+    if isinstance(description, str) and description:
+        return f"{key}: {safe_text(description, 120)} ({count} hit(s))"
+    return f"{key}: {count} rule hit(s)"
+
+
 def finding(ident: str, cluster: dict[str, Any], new: int, file_stats: dict[str, list[int]]) -> dict[str, Any]:
     key = safe_text(cluster["key"], 300)
-    title = TITLES.get(cluster["kind"], "{key}: {count} occurrences").format(key=key, count=cluster["count"])
+    if cluster["source"] == LLM_RULE_SOURCE:
+        title = _rule_title(key, cluster)
+    else:
+        title = TITLES.get(cluster["kind"], "{key}: {count} occurrences").format(key=key, count=cluster["count"])
     metrics = dict(cluster["metrics"])
     if cluster["kind"] == "fix-hotspot" and cluster["key"] in file_stats:
         touches = max(file_stats[cluster["key"]][0], cluster["count"])
@@ -39,12 +50,16 @@ def finding(ident: str, cluster: dict[str, Any], new: int, file_stats: dict[str,
         {name: safe_text(v, 300) if isinstance(v, str) else v for name, v in item.items()}
         for item in cluster["evidence"]
     ]
-    return {
+    item: dict[str, Any] = {
         "id": ident, "source": cluster["source"], "kind": cluster["kind"], "key": key, "title": title,
         "count": cluster["count"], "new": new, "score": score(cluster),
         "first_seen": cluster["first_seen"], "last_seen": cluster["last_seen"],
         "metrics": metrics, "evidence": evidence,
     }
+    if cluster["source"] == LLM_RULE_SOURCE:
+        meta = cluster.get("meta", {})
+        item["origin"] = meta.get("origin", "manual")
+    return item
 
 
 def build_findings(ledger: Ledger, min_count: int, file_stats: dict[str, list[int]]) -> list[dict[str, Any]]:

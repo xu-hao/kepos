@@ -88,13 +88,16 @@ exits `0`.
 kepos retro [--root DIR] [--config FILE] [--json] [--state-dir DIR] [--full | --since WHEN]
             [--gate-log PATH ...] [--transcripts DIR ... | --no-transcripts]
             [--max-commits N] [--min-count N] [--limit N] [--backlog]
+            [--llm [--rules-only] [--llm-dry-run] [--llm-config PATH]
+             [--llm-backend NAME] [--llm-model MODEL] [--llm-effort EFFORT]]
 ```
 
-`kepos retro` performs deterministic pattern matching — it calls no LLM and makes no
-network requests. It reports friction patterns seen at least `--min-count` times (default
-`2`) as a ranked terminal table (`--limit` rows, default `25`) or in full via
+By default, `kepos retro` performs deterministic pattern matching — it calls no LLM and
+makes no network requests. It reports friction patterns seen at least `--min-count` times
+(default `2`) as a ranked terminal table (`--limit` rows, default `25`) or in full via
 [`--json`](reference.md#kepos-retro-v1). Findings are leads for improvement, never CI
-failures: exit code is `0`, or `2` on invalid flags or configuration.
+failures: exit code is `0`, or `2` on invalid flags, configuration, or when all configured
+LLM backends fail under `--llm`.
 
 ### Watermarks and look-back modes
 
@@ -194,8 +197,52 @@ excerpts before pasting them into public issues.
 `--backlog` sends reported findings directly into [`kepos backlog`](#kepos-backlog). Each
 distinct mined occurrence is recorded **at most once** across incremental runs and
 `--full` rebuilds, so a `resolved` backlog item reopens only when a genuinely new
-occurrence happens later. `--backlog` cannot be combined with `--since`. When
-`--state-dir DIR` is used, findings go to `DIR/backlog.sqlite3`.
+occurrence happens later. `--backlog` cannot be combined with `--since` or
+`--llm-dry-run`. When `--state-dir DIR` is used, findings go to `DIR/backlog.sqlite3`.
+Under `--llm --backlog`, learned rule hits are recorded with `kind = "rule:<id>"` and
+`key = "<id>"`, and proposed rules with `kind = "candidate-rule"` and
+`key = "<proposed-id>"`.
+
+(retro-llm)=
+### Opt-in LLM rules, discovery, and failover (`--llm`)
+
+Pass `--llm` to evaluate tracked [`[[retro.rules]]`](configuration.md#retro-rules) over
+new redacted repository activity and discover uncovered recurring friction as candidate
+rules:
+
+- `--llm` enables LLM evaluation using [machine-local backend configuration](configuration.md#llm-backends).
+  `--rules-only`, `--llm-dry-run`, and `--llm-*` flags require `--llm` (exit `2` otherwise).
+- `--rules-only` evaluates configured `[[retro.rules]]` only and skips discovering new
+  candidate rules (`proposed_rules` is empty).
+- `--llm-dry-run` builds and prints/returns the exact redacted batches and prompts without
+  invoking any backend or advancing watermarks (cannot combine with `--backlog`).
+- `--llm-config PATH`, `--llm-backend NAME`, `--llm-model MODEL`, and `--llm-effort EFFORT`
+  override machine-local backend selection for the current run.
+
+Key guarantees of `--llm`:
+
+- **Separate `llm` watermark:** `watermarks.json` tracks an independent `"llm"` cursor set
+  (`git`, `gate_logs`, `transcripts`). Plain offline `kepos retro` never touches it, and
+  `--llm` advances it only after every batch succeeds (never on `--llm-dry-run`, `--since`,
+  or when all backends fail).
+- **Redacted untrusted telemetry & grounding:** All commit subjects, non-test source diffs,
+  gate log excerpts, and confined transcript events are redacted through
+  `kepos.friction.redact.safe_text` before prompt construction, chunked into bounded
+  batches (`64 KiB` per batch, up to `5` batches), and assigned `E1..En` reference IDs.
+  Any `rule_hit` with an unknown rule ID or invalid evidence ID, and any `proposed_rule`
+  with an invalid/duplicate ID or invalid evidence ID, is dropped (`dropped_ungrounded`).
+- **1-to-1 rule hits at first sight:** Grounded rule hits enter the ledger as
+  `source = "llm-rule"`, `kind = "rule:<id>"`, `key = "<id>"` carrying `origin` (`manual`
+  or `learned`) and surface on their **1st occurrence** (`min_count = 1`), while
+  deterministic findings keep `--min-count` (default `2`). Grounded `proposed_rules` carry
+  `origin = "learned"` and render with a ready-to-paste `[[retro.rules]]` TOML block.
+- **Confinement & ordered failover:** CLI backends (`agy`, `claude`, `codex`, `command`)
+  run with `cwd` set to a fresh empty temporary directory outside the repository so they
+  cannot touch workspace files and their own turns are never mined back. On quota/429,
+  missing CLI, auth/401/403, missing `api_key_env`, timeout, HTTP 5xx, network errors, or
+  invalid JSON, `kepos` automatically fails over to the next configured backend and sticks
+  to the first working backend for remaining batches. If all backends fail, `kepos retro`
+  exits `2` listing every attempt and leaves `state.llm` untouched.
 
 ## `kepos backlog`
 

@@ -27,7 +27,7 @@ else:
 STATE_FORMAT = "kepos-retro-state-v1"
 STATE_FILE = "watermarks.json"
 LOCK_FILE = "retro.lock"
-SECTIONS = ("git", "gate_logs", "transcripts", "backlog")
+SECTIONS = ("git", "gate_logs", "transcripts", "backlog", "llm")
 
 
 @dataclass
@@ -39,6 +39,7 @@ class RetroState:
     gate_logs: dict[str, Any] = field(default_factory=dict)
     transcripts: dict[str, Any] = field(default_factory=dict)
     backlog: dict[str, list[str]] = field(default_factory=dict)
+    llm: dict[str, Any] = field(default_factory=dict)
     ledger: Ledger = field(default_factory=Ledger)
 
     def payload(self, updated_at: str) -> dict[str, Any]:

@@ -112,6 +112,100 @@ in [`kepos backlog`](cli.md#kepos-backlog) from `buffered` to `ready`.
 [`kepos retro`](cli.md#gate-logs) mines automatically on every run. Patterns must stay
 inside the workspace.
 
+(retro-rules)=
+### `[[retro.rules]]`
+
+Tracked natural-language judgment rules evaluated by [`kepos retro --llm`](cli.md#retro-llm)
+live in `[[retro.rules]]` (or `[[tool.kepos.retro.rules]]` in `pyproject.toml`):
+
+```toml
+[[retro.rules]]
+id = "update-changelog-for-cli"
+description = "User-facing CLI changes should update CHANGELOG.md and docs/cli.md."
+sources = ["git", "transcripts"]   # optional subset of ["git", "gate_logs", "transcripts"]
+weight = "high"                    # optional: "low" | "medium" (default) | "high"
+origin = "learned"                 # optional: "manual" (default) | "learned"
+```
+
+- `id` (required): unique lowercase kebab-case slug (`^[a-z0-9]+(?:-[a-z0-9]+)*$`).
+- `description` (required): non-empty rule statement.
+- `sources` (optional): non-empty subset of `["git", "gate_logs", "transcripts"]`
+  (defaults to all three).
+- `weight` (optional): `"low"`, `"medium"` (default), or `"high"`.
+- `origin` (optional): `"manual"` (default when omitted) or `"learned"` (auto-set on every
+  rule proposed by `kepos retro --llm`).
+
+`kepos ratchet` preserves `[[retro.rules]]` verbatim when rewriting `[ratchets]`. Tracked
+policy files **never** accept backend commands, URLs, or credentials — any `[retro.llm]`
+table or unknown key fails validation with exit code `2`.
+
+(llm-backends)=
+## Machine-local LLM backends (`config.toml`)
+
+Because model endpoints, CLI preferences, and API key environment variables are
+machine-local, `kepos retro --llm` loads backend configuration separately from tracked
+`kepos.toml`, searching in strict precedence order:
+
+1. `--llm-config PATH`
+2. `KEPOS_LLM_CONFIG`
+3. `$XDG_CONFIG_HOME/kepos/config.toml`
+4. `~/.config/kepos/config.toml`
+
+Define either an ordered fallback chain (`[[retro.llm.backends]]`) or a single-backend
+shorthand (`[retro.llm]`):
+
+```toml
+[[retro.llm.backends]]
+backend = "agy"
+model = "gemini-2.5-pro"
+effort = "high"
+timeout_seconds = 120
+
+[[retro.llm.backends]]
+backend = "claude"
+model = "sonnet"
+effort = "medium"
+
+[[retro.llm.backends]]
+backend = "codex"
+model = "o3"
+effort = "medium"
+
+[[retro.llm.backends]]
+backend = "openai-compat"
+base_url = "https://api.example.com/v1"
+model = "gpt-4.1-mini"
+api_key_env = "OPENAI_API_KEY"
+
+[[retro.llm.backends]]
+backend = "command"
+command = ["python3", "/path/to/my-llm-bridge.py"]
+```
+
+Single-backend shorthand:
+
+```toml
+[retro.llm]
+backend = "claude"
+model = "sonnet"
+```
+
+Supported backends:
+
+| Backend | Invocation | Required fields |
+| --- | --- | --- |
+| `agy` | `agy -p --output-format json --json-schema <file> --disable-slash-commands [--model M] [--effort E]` | `backend` |
+| `claude` | `claude -p --output-format json --json-schema <str> --no-session-persistence --tools "" [--model M] [--effort E]` | `backend` |
+| `codex` | `codex exec --ephemeral --skip-git-repo-check --sandbox read-only --output-schema <file> --json [--model M] [-c model_reasoning_effort=E]` | `backend` |
+| `openai-compat` | Stdlib `urllib.request` POST to `{base_url}/chat/completions` with JSON Schema `response_format` and optional `Authorization: Bearer $<api_key_env>` | `backend`, `base_url`, `model` |
+| `command` | Custom executable speaking [`kepos-llm-request-v1`](reference.md#kepos-llm-request-v1) on stdin/stdout | `backend`, `command` |
+
+Environment overrides (`KEPOS_LLM_BACKEND`, `KEPOS_LLM_MODEL`, `KEPOS_LLM_EFFORT`,
+`KEPOS_LLM_BASE_URL`, `KEPOS_LLM_API_KEY_ENV`) and CLI flags (`--llm-backend`,
+`--llm-model`, `--llm-effort`) apply on top (`CLI > env > config file`). Literal secret
+keys (`api_key`, `token`, `secret`, `password`, etc.), secret-shaped values in
+`api_key_env`, and embedded URL credentials are rejected immediately with exit code `2`.
+
 (ratchet-baseline)=
 ## Ratchet baseline
 

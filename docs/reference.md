@@ -34,7 +34,7 @@ repository and never committed to Git:
 
 | File | Purpose |
 | --- | --- |
-| `watermarks.json` | Incremental cursors, cumulative clusters, and sent-to-backlog occurrence digests (`kepos-retro-state-v1`). |
+| `watermarks.json` | Incremental cursors (including the separate `"llm"` cursor section), cumulative clusters, and sent-to-backlog occurrence digests (`kepos-retro-state-v1`). |
 | `retro.lock` | Cross-process `flock` lock file serializing concurrent `kepos retro` runs on one store. |
 | `backlog.sqlite3` | WAL-mode SQLite database backing `kepos backlog` (with `-wal` / `-shm` sidecars while active). |
 
@@ -141,6 +141,7 @@ Emitted by `kepos retro --json`:
       "evidence": [{"commit": "9b4f94ac0c36", "excerpt": "fix: total", "path": "src/app.py"}]
     }
   ],
+  "proposed_rules": [],
   "backlog": null,
   "notes": []
 }
@@ -149,6 +150,31 @@ Emitted by `kepos retro --json`:
 `mode` is `incremental`, `full`, or `since`. Finding IDs always start with `kr-`. When
 `--backlog` is passed, `backlog` is an object with `database`, `created`, `recurred`, and
 `sightings`.
+
+When `--llm` is passed, the document adds:
+
+- `processed.llm`: `{"backend", "model", "batches", "dropped_ungrounded", "attempts"}`,
+  where each entry in `attempts` records `{"backend", "model", "status", "error"}`.
+- Rule findings (`source: "llm-rule"`, `kind: "rule:<id>"`, `key: "<id>"`) also include
+  `"origin"` (`"manual"` or `"learned"`) and surface on their first occurrence.
+- `proposed_rules`: grounded candidate rules (`id`, `description`, `sources`, `weight`,
+  `origin: "learned"`, `evidence`); empty when `--llm` is not used or `--rules-only` is set.
+- `llm_dry_run` (present only with `--llm-dry-run`): `{"rules_only", "rules", "batches"}`
+  containing the exact redacted evidence items and prompts.
+
+(kepos-llm-request-v1)=
+### `kepos-llm-request-v1`
+
+Custom `command` backends receive one JSON object on stdin and must write a schema-valid
+JSON object to stdout:
+
+```json
+{
+  "format": "kepos-llm-request-v1",
+  "prompt": "...",
+  "json_schema": {"type": "object", "required": ["rule_hits", "proposed_rules"], "...": "..."}
+}
+```
 
 (kepos-backlog-v1)=
 ### `kepos-backlog-v1`

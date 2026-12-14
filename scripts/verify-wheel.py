@@ -24,6 +24,7 @@ MODULES = (
         "findings", "gatelog", "gatesignatures", "githistory", "gitio", "ledger", "redact", "signals",
         "state", "transcripts", "workspace",
     )),
+    *(f"llm/{name}.py" for name in ("__init__", "analyze", "backends", "config", "evidence")),
 )
 
 assert wheel.is_file(), f"Missing wheel: {wheel}"
@@ -110,18 +111,53 @@ with tempfile.TemporaryDirectory(prefix="kepos-wheel-") as tmpdir:
 
     # The installed retro command works outside Git with an explicit state directory and an isolated HOME.
     (root / "gate.log").write_text("FAILED tests/test_a.py::test_x - boom\n", encoding="utf-8")
+    retro_env = {**env, "HOME": str(root), "XDG_CONFIG_HOME": str(root / ".config")}
     retro_args = [str(kepos_bin), "retro", "--json", "--state-dir", str(root / "retro-state"),
                   "--gate-log", str(root / "gate.log"), "--no-transcripts"]
-    retro = json.loads(subprocess.check_output(retro_args, cwd=workspace, env={**env, "HOME": str(root)}))
+    retro = json.loads(subprocess.check_output(retro_args, cwd=workspace, env=retro_env))
     assert retro["format"] == "kepos-retro-v1" and retro["processed"]["gate_logs"]["lines"] == 1, retro
 
     # `retro --backlog` hands findings to the backlog that `backlog list` reads from the same state directory.
     sent = json.loads(subprocess.check_output([*retro_args, "--backlog", "--min-count", "1"], cwd=workspace,
-                                              env={**env, "HOME": str(root)}))["backlog"]
+                                              env=retro_env))["backlog"]
     assert sent["sightings"] == 1 and sent["created"] == 1, sent
     listed = json.loads(subprocess.check_output(
         [str(kepos_bin), "backlog", "list", "--json", "--state-dir", str(root / "retro-state")], cwd=workspace,
         env=env))
     assert [(smell["kind"], smell["count"]) for smell in listed["items"]] == [("gate-failure", 1)], listed
+
+    # Opt-in `kepos retro --llm` works from the installed wheel via a local mock `command` backend.
+    (workspace / "kepos.toml").write_text(
+        '[files]\nmax_lines = 2\n\n[[retro.rules]]\nid = "check-boom"\n'
+        'description = "Flag test failures mentioning boom."\nsources = ["gate_logs"]\nweight = "high"\n',
+        encoding="utf-8",
+    )
+    mock_backend = root / "mock_llm.py"
+    mock_backend.write_text(
+        "import json, sys\n"
+        "req = json.load(sys.stdin)\n"
+        "assert req['format'] == 'kepos-llm-request-v1'\n"
+        "print(json.dumps({\n"
+        "    'rule_hits': [{'rule_id': 'check-boom', 'summary': 'boom seen', 'evidence_ids': ['E1']}],\n"
+        "    'proposed_rules': [{'id': 'guard-boom', 'description': 'Prevent boom errors.',\n"
+        "                        'sources': ['gate_logs'], 'weight': 'medium', 'evidence_ids': ['E1']}],\n"
+        "}))\n",
+        encoding="utf-8",
+    )
+    llm_cfg = root / "llm.toml"
+    llm_cfg.write_text(
+        f"[retro.llm]\nbackend = 'command'\ncommand = [{str(venv_python)!r}, {str(mock_backend)!r}]\n",
+        encoding="utf-8",
+    )
+    llm_retro = json.loads(subprocess.check_output(
+        [*retro_args, "--llm", "--llm-config", str(llm_cfg)], cwd=workspace, env=retro_env,
+    ))
+    assert llm_retro["processed"]["llm"]["backend"] == "command", llm_retro
+    assert llm_retro["processed"]["llm"]["batches"] == 1, llm_retro
+    rule_findings = [f for f in llm_retro["findings"] if f["source"] == "llm-rule"]
+    assert [(f["kind"], f["key"], f["origin"], f["count"]) for f in rule_findings] == [
+        ("rule:check-boom", "check-boom", "manual", 1)
+    ], rule_findings
+    assert [(p["id"], p["origin"]) for p in llm_retro["proposed_rules"]] == [("guard-boom", "learned")], llm_retro
 
 print(f"Verified kepos {expected} sdist and clean installed wheel")

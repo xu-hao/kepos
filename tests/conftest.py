@@ -26,8 +26,12 @@ def _isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(home / ".local" / "state"))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(home / ".gitconfig"))
-    # Host transcript locations must resolve under the isolated HOME, never the real one.
-    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+    # Host transcript and LLM env locations must resolve under isolated paths, never the real home.
+    for name in (
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "CLAUDE_CONFIG_DIR", "CODEX_HOME",
+        "KEPOS_LLM_CONFIG", "KEPOS_LLM_BACKEND", "KEPOS_LLM_MODEL", "KEPOS_LLM_EFFORT",
+        "KEPOS_LLM_BASE_URL", "KEPOS_LLM_API_KEY_ENV",
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
