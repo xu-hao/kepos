@@ -15,7 +15,7 @@ from typing import Any, Protocol
 import urllib.error
 import urllib.request
 
-from kepos.friction.redact import safe_text
+from kepos.friction.redact import REDACTED, safe_text
 from kepos.llm.config import BackendSpec
 from kepos.models import KeposError
 
@@ -308,6 +308,10 @@ def _resolve_api_key(spec: BackendSpec, environ: Mapping[str, str]) -> str:
     return token
 
 
+def _scrub_secret(text: str, secret: str | None) -> str:
+    return text.replace(secret, REDACTED) if secret else text
+
+
 @dataclass(frozen=True)
 class OpenAICompatBackend:
     spec: BackendSpec
@@ -316,6 +320,7 @@ class OpenAICompatBackend:
     def complete(self, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
         env = os.environ if self.environ is None else self.environ
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        token: str | None = None
         if self.spec.api_key_env:
             token = _resolve_api_key(self.spec, env)
             headers["Authorization"] = f"Bearer {token}"
@@ -330,25 +335,30 @@ class OpenAICompatBackend:
             },
         }
         request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
-        raw = self._post(request)
-        return _extract_openai_content(_parse_json_dict(raw, "openai-compat"))
+        raw = self._post(request, token)
+        try:
+            return _extract_openai_content(_parse_json_dict(raw, "openai-compat"))
+        except LlmRuntimeError as exc:
+            raise LlmRuntimeError(exc.reason, _scrub_secret(exc.detail, token)) from exc
 
-    def _post(self, request: urllib.request.Request) -> str:
+    def _post(self, request: urllib.request.Request, secret: str | None) -> str:
         try:
             with urllib.request.urlopen(request, timeout=self.spec.timeout_seconds) as response:
                 return response.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as exc:
-            detail = exc.read(MAX_HTTP_ERROR_BYTES).decode("utf-8", errors="replace")
+            detail = _scrub_secret(exc.read(MAX_HTTP_ERROR_BYTES).decode("utf-8", errors="replace"), secret)
             reason = _http_error_reason(exc.code, detail)
-            raise LlmRuntimeError(reason, f"HTTP {exc.code}: {detail or exc.reason}") from exc
+            message = _scrub_secret(f"HTTP {exc.code}: {detail or exc.reason}", secret)
+            raise LlmRuntimeError(reason, message) from exc
         except (TimeoutError, socket.timeout) as exc:
             raise LlmRuntimeError("timeout", f"openai-compat timed out after {self.spec.timeout_seconds:g}s") from exc
         except urllib.error.URLError as exc:
             if isinstance(exc.reason, (TimeoutError, socket.timeout)):
                 raise LlmRuntimeError("timeout", "openai-compat request timed out") from exc
-            raise LlmRuntimeError("network", f"openai-compat network error: {exc.reason}") from exc
+            detail = _scrub_secret(f"openai-compat network error: {exc.reason}", secret)
+            raise LlmRuntimeError("network", detail) from exc
         except OSError as exc:
-            raise LlmRuntimeError("network", f"openai-compat I/O error: {exc}") from exc
+            raise LlmRuntimeError("network", _scrub_secret(f"openai-compat I/O error: {exc}", secret)) from exc
 
 
 def build_backend(spec: BackendSpec, environ: Mapping[str, str] | None = None) -> LlmBackend:

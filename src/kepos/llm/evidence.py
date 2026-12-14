@@ -138,6 +138,12 @@ def _format_diff(raw_lines: list[str]) -> str:
     return "\n".join(cleaned)
 
 
+def sanitize_pointer(pointer: dict[str, Any]) -> dict[str, Any]:
+    """Sanitize and bound every string field of an evidence pointer through ``safe_text``."""
+
+    return {key: safe_text(value, 300) if isinstance(value, str) else value for key, value in pointer.items()}
+
+
 def _git_item(commit: Commit, sources: list[str], diff_text: str) -> EvidenceItem:
     subject = safe_text(commit.subject, 160)
     shown_files = ", ".join(safe_text(path, 120) for path in sources[:8])
@@ -146,7 +152,7 @@ def _git_item(commit: Commit, sources: list[str], diff_text: str) -> EvidenceIte
     pointer: dict[str, Any] = {"commit": commit.sha[:12], "excerpt": safe_text(commit.subject, 120)}
     if sources:
         pointer["path"] = sources[0]
-    return EvidenceItem("", "git", text, pointer, iso(commit.committed), f"git\x1f{commit.identity}")
+    return EvidenceItem("", "git", text, sanitize_pointer(pointer), iso(commit.committed), f"git\x1f{commit.identity}")
 
 
 def collect_git_evidence(workspace: Workspace, config: Config, cursor: dict[str, Any], *, limit: int,
@@ -189,7 +195,7 @@ def collect_gate_evidence(workspace: Workspace, config: Config, flag_logs: list[
     result = mine_gate_logs(workspace, paths, cursor, since=since)
     items: list[EvidenceItem] = []
     for obs in result.observations:
-        pointer = {k: safe_text(v, 300) if isinstance(v, str) else v for k, v in obs.evidence.items()}
+        pointer = sanitize_pointer(obs.evidence)
         log = safe_text(str(pointer.get("log", "")), 160)
         line = pointer.get("line", 0)
         excerpt = safe_text(str(pointer.get("excerpt", "")), 240)
@@ -221,7 +227,7 @@ class _TranscriptCollector:
         tool = self.workspace.excerpt(call.tool, 60)
         target = self.workspace.excerpt(call.target, 200)
         text = safe_text(f"[transcript:edit] {self._label(position)} {tool} {target}", 320)
-        pointer = position.evidence(tool=tool, target=target)
+        pointer = sanitize_pointer(position.evidence(tool=tool, target=target))
         occ = f"transcript\x1f{position.host}\x1f{call.occurrence}\x1fedit"
         self.items.append(EvidenceItem("", "transcripts", text, pointer, position.at, occ))
 
@@ -232,7 +238,7 @@ class _TranscriptCollector:
         if result.refusal:
             tool = safe_text(str(info.get("tool", "")), 60)
             text = safe_text(f"[transcript:refusal] {self._label(position)} {tool}: {result.refusal}", 320)
-            pointer = position.evidence(tool=tool, excerpt=result.refusal)
+            pointer = sanitize_pointer(position.evidence(tool=tool, excerpt=result.refusal))
             occ = f"transcript\x1f{position.host}\x1f{info['occurrence']}\x1frefusal"
             self.items.append(EvidenceItem("", "transcripts", text, pointer, position.at, occ))
             return
@@ -245,14 +251,14 @@ class _TranscriptCollector:
             text = safe_text(
                 f"[transcript:failed-command] {self._label(position)} `{cmd}` exit={result.exit_code}: {err}", 360
             )
-            pointer = position.evidence(command=cmd, exit_code=result.exit_code, excerpt=err)
+            pointer = sanitize_pointer(position.evidence(command=cmd, exit_code=result.exit_code, excerpt=err))
             occ = f"transcript\x1f{position.host}\x1f{info['occurrence']}\x1fcommand-failure"
         else:
             tool = safe_text(str(info.get("tool", "")), 60)
             target = safe_text(str(info.get("target", "")), 160)
             where = f"{tool} {target}".strip()
             text = safe_text(f"[transcript:tool-error] {self._label(position)} {where}: {err}", 360)
-            pointer = position.evidence(tool=tool, excerpt=err)
+            pointer = sanitize_pointer(position.evidence(tool=tool, excerpt=err))
             occ = f"transcript\x1f{position.host}\x1f{info['occurrence']}\x1ftool-error"
         self.items.append(EvidenceItem("", "transcripts", text, pointer, position.at, occ))
 
@@ -263,7 +269,7 @@ class _TranscriptCollector:
         if not excerpt:
             return
         text = safe_text(f"[transcript:user-followup] {self._label(position)}: {excerpt}", 360)
-        pointer = position.evidence(excerpt=excerpt)
+        pointer = sanitize_pointer(position.evidence(excerpt=excerpt))
         occ = f"transcript\x1f{position.host}\x1f{message.occurrence}\x1fuser-followup"
         self.items.append(EvidenceItem("", "transcripts", text, pointer, position.at, occ))
 

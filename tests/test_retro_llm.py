@@ -419,6 +419,87 @@ def test_cli_sibling_dotenv_and_env_file_never_leak_secrets(
         thread.join(timeout=5)
 
 
+def test_secret_shaped_filename_is_redacted_in_dry_run_and_grounded_evidence(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = init_repo(tmp_path / "repo")
+    write(
+        repo,
+        "kepos.toml",
+        '[[retro.rules]]\nid = "watch-files"\ndescription = "Check new files."\nsources = ["git"]\n',
+    )
+    commit(repo, "add token module", {f"src/{SECRET_GH}.py": "value = 1\n"}, monkeypatch)
+
+    dry = retro(repo, capsys, monkeypatch, "--no-transcripts", "--llm", "--llm-dry-run")
+    assert SECRET_GH not in json.dumps(dry)
+    assert "<redacted>" in dry["llm_dry_run"]["batches"][0]["evidence"][0]["pointer"]["path"]
+
+    cfg = _write_mock_command(
+        tmp_path,
+        "hit-secret-file",
+        "print(json.dumps({\n"
+        "  'rule_hits': [{'rule_id': 'watch-files', 'summary': 'flagged', 'evidence_ids': ['E1']}],\n"
+        "  'proposed_rules': [{'id': 'ban-secret-names', 'description': 'Do not embed tokens in filenames.',\n"
+        "                      'sources': ['git'], 'weight': 'high', 'evidence_ids': ['E1']}],\n"
+        "}))\n",
+    )
+    payload = retro(repo, capsys, monkeypatch, "--no-transcripts", "--llm", "--llm-config", str(cfg))
+    assert SECRET_GH not in json.dumps(payload)
+    rule_hit = next(f for f in payload["findings"] if f["source"] == "llm-rule")
+    assert "<redacted>" in rule_hit["evidence"][0]["path"]
+    assert "<redacted>" in payload["proposed_rules"][0]["evidence"][0]["path"]
+
+
+def test_duplicate_proposed_rule_ids_are_dropped_within_and_across_batches(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = init_repo(tmp_path / "repo")
+    commit(repo, "first module", {"src/one.py": "a = 1\n" * 6}, monkeypatch, "2026-03-01T10:00:00Z")
+    commit(repo, "second module", {"src/two.py": "b = 2\n" * 6}, monkeypatch, "2026-03-02T10:00:00Z")
+
+    within_cfg = _write_mock_command(
+        tmp_path,
+        "dup-within",
+        "print(json.dumps({\n"
+        "  'rule_hits': [],\n"
+        "  'proposed_rules': [\n"
+        "    {'id': 'dup-rule', 'description': 'First description.', 'sources': ['git'],\n"
+        "     'weight': 'medium', 'evidence_ids': ['E1']},\n"
+        "    {'id': 'dup-rule', 'description': 'Second duplicate.', 'sources': ['git'],\n"
+        "     'weight': 'high', 'evidence_ids': ['E2']},\n"
+        "  ],\n"
+        "}))\n",
+    )
+    within = retro(repo, capsys, monkeypatch, "--no-transcripts", "--llm", "--llm-config", str(within_cfg))
+    assert [p["id"] for p in within["proposed_rules"]] == ["dup-rule"]
+    assert within["proposed_rules"][0]["description"] == "First description."
+    assert within["processed"]["llm"]["dropped_ungrounded"] == 1
+    assert any("dropped 1" in note for note in within["notes"])
+
+    cross_cfg = _write_mock_command(
+        tmp_path,
+        "dup-cross",
+        "import re\n"
+        "eid = re.search(r'\\[(E\\d+)\\]', req['prompt']).group(1)\n"
+        "print(json.dumps({\n"
+        "  'rule_hits': [],\n"
+        "  'proposed_rules': [\n"
+        "    {'id': 'cross-batch-rule', 'description': f'Proposal from {eid}.', 'sources': ['git'],\n"
+        "     'weight': 'medium', 'evidence_ids': [eid]},\n"
+        "  ],\n"
+        "}))\n",
+    )
+    cross = run_retro(RetroOptions(
+        root=repo, full=True, use_transcripts=False, llm=True, llm_config=cross_cfg,
+        max_batch_bytes=120, max_batches=5,
+    ))
+    assert cross.processed["llm"]["batches"] == 2
+    assert [p.id for p in cross.proposed_rules] == ["cross-batch-rule"]
+    assert cross.proposed_rules[0].description == "Proposal from E1."
+    assert cross.processed["llm"]["dropped_ungrounded"] == 1
+    assert any("dropped 1" in note for note in cross.notes)
+
+
 def test_batch_truncation_adds_clear_note(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = init_repo(tmp_path / "repo")
     for idx in range(4):

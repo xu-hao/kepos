@@ -382,6 +382,39 @@ def test_openai_compat_env_file_precedence_parsing_and_failover(tmp_path: Path) 
         _stop_server(server, thread)
 
 
+def test_openai_compat_scrubs_echoed_arbitrary_bearer_token_in_errors_and_failover(tmp_path: Path) -> None:
+    token = "my-custom-bearer-val"
+
+    def handler(_p: str, _h: dict[str, str], _b: dict[str, Any]) -> tuple[int, str]:
+        return 500, json.dumps({"error": f"upstream rejected {token} on gateway"})
+
+    server, thread, base_url = _start_server(handler)
+    try:
+        spec = BackendSpec("openai-compat", model="m", base_url=base_url, api_key_env="CUSTOM_TOK")
+        env = {"CUSTOM_TOK": token}
+        with pytest.raises(LlmRuntimeError) as exc:
+            build_backend(spec, env).complete("hello", SCHEMA)
+        assert token not in str(exc.value) and "<redacted>" in str(exc.value)
+
+        # Also scrubbed across failover attempts, notes, and all-failed KeposError.
+        bin_dir = tmp_path / "bin"
+        ok_cmd = _make_script(bin_dir, "ok", "import json\nprint(json.dumps({'rule_hits': [], 'proposed_rules': []}))")
+        runner = FailoverRunner([
+            build_backend(spec, env),
+            build_backend(BackendSpec("command", command=(str(ok_cmd),)), {}),
+        ])
+        assert runner.complete("hello", SCHEMA) == VALID_REPLY
+        leaked_text = " ".join(str(a.error or "") for a in runner.attempts) + " " + " ".join(runner.notes)
+        assert token not in leaked_text and "<redacted>" in leaked_text
+
+        all_fail = FailoverRunner([build_backend(spec, env)])
+        with pytest.raises(KeposError) as kexc:
+            all_fail.complete("hello", SCHEMA)
+        assert token not in str(kexc.value) and "<redacted>" in str(kexc.value)
+    finally:
+        _stop_server(server, thread)
+
+
 def test_openai_compat_timeout_fails_over() -> None:
     def slow_handler(_p: str, _h: dict[str, str], _b: dict[str, Any]) -> tuple[int, str]:
         time.sleep(0.4)

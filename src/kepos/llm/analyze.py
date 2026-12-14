@@ -10,10 +10,8 @@ from kepos.friction.ledger import LLM_RULE_SOURCE, Observation
 from kepos.friction.redact import safe_text
 from kepos.llm.backends import FailoverRunner, build_backend
 from kepos.llm.config import BackendSpec
-from kepos.llm.evidence import EvidenceBatch, EvidenceBundle, EvidenceItem
+from kepos.llm.evidence import EvidenceBatch, EvidenceBundle, EvidenceItem, sanitize_pointer
 from kepos.tomlwrite import toml_string, toml_value
-
-WEIGHT_ORDER = {"low": 1, "medium": 2, "high": 3}
 
 
 @dataclass(frozen=True)
@@ -168,7 +166,7 @@ def _ground_rule_hits(raw_hits: Any, rules_by_id: dict[str, RetroRule],
             continue
         summary = entry.get("summary")
         note = safe_text(summary, 240) if isinstance(summary, str) and summary.strip() else safe_text(rule.description)
-        primary = dict(items[0].pointer)
+        primary = sanitize_pointer(items[0].pointer)
         primary["summary"] = note
         occurrence = f"llm-rule\x1f{rule.id}\x1f" + "\x1f".join(sorted(item.occurrence for item in items))
         latest = max((item.at for item in items if item.at is not None), default=None)
@@ -192,7 +190,7 @@ def _parse_proposed_sources(raw: Any, items: list[EvidenceItem]) -> tuple[str, .
     return tuple(dict.fromkeys(raw))
 
 
-def _ground_proposed_rules(raw_rules: Any, configured_ids: set[str],
+def _ground_proposed_rules(raw_rules: Any, seen_ids: set[str],
                            batch_map: dict[str, EvidenceItem]) -> tuple[list[ProposedRule], int]:
     if not isinstance(raw_rules, list):
         return [], 0
@@ -205,7 +203,7 @@ def _ground_proposed_rules(raw_rules: Any, configured_ids: set[str],
         ident = entry.get("id")
         description = entry.get("description")
         weight = entry.get("weight", "medium")
-        if (not isinstance(ident, str) or not RULE_ID_PATTERN.match(ident) or ident in configured_ids
+        if (not isinstance(ident, str) or not RULE_ID_PATTERN.match(ident) or ident in seen_ids
                 or not isinstance(description, str) or not description.strip()
                 or not isinstance(weight, str) or weight not in RULE_WEIGHTS):
             dropped += 1
@@ -218,35 +216,17 @@ def _ground_proposed_rules(raw_rules: Any, configured_ids: set[str],
         if sources is None:
             dropped += 1
             continue
+        seen_ids.add(ident)
         proposed.append(ProposedRule(
             id=ident,
             description=safe_text(description.strip(), 300),
             sources=sources,
             weight=weight,
-            evidence=tuple(dict(item.pointer) for item in items),
+            evidence=tuple(sanitize_pointer(item.pointer) for item in items),
             origin="learned",
             occurrence_keys=tuple(item.occurrence for item in items),
         ))
     return proposed, dropped
-
-
-def _merge_proposed(candidates: list[ProposedRule]) -> list[ProposedRule]:
-    merged: dict[str, ProposedRule] = {}
-    for item in candidates:
-        existing = merged.get(item.id)
-        if existing is None:
-            merged[item.id] = item
-            continue
-        sources = tuple(dict.fromkeys((*existing.sources, *item.sources)))
-        weight = item.weight if WEIGHT_ORDER[item.weight] > WEIGHT_ORDER[existing.weight] else existing.weight
-        seen_occ = set(existing.occurrence_keys)
-        extra_ev = [ev for ev, occ in zip(item.evidence, item.occurrence_keys, strict=False) if occ not in seen_occ]
-        occ_keys = tuple(dict.fromkeys((*existing.occurrence_keys, *item.occurrence_keys)))
-        merged[item.id] = ProposedRule(
-            id=existing.id, description=existing.description, sources=sources, weight=weight,
-            evidence=(*existing.evidence, *extra_ev)[:5], origin="learned", occurrence_keys=occ_keys,
-        )
-    return list(merged.values())
 
 
 def format_proposed_toml(rule: ProposedRule) -> str:
@@ -275,7 +255,7 @@ def _dry_run_result(bundle: EvidenceBundle, rules: tuple[RetroRule, ...],
             "index": batch.index,
             "bytes": len(prompt.encode("utf-8")),
             "evidence": [
-                {"id": item.id, "source": item.source, "text": item.text, "pointer": dict(item.pointer)}
+                {"id": item.id, "source": item.source, "text": item.text, "pointer": sanitize_pointer(item.pointer)}
                 for item in batch.items
             ],
             "prompt": prompt,
@@ -325,9 +305,9 @@ def run_llm_analysis(bundle: EvidenceBundle, rules: tuple[RetroRule, ...], specs
     runner = FailoverRunner([build_backend(spec) for spec in specs])
     schema = response_schema(rules_only)
     rules_by_id = {rule.id: rule for rule in rules}
-    configured_ids = set(rules_by_id)
+    seen_ids = set(rules_by_id)
     observations: list[Observation] = []
-    raw_proposed: list[ProposedRule] = []
+    proposed_rules: list[ProposedRule] = []
     dropped = 0
     for batch, selected in plan:
         prompt = build_prompt(batch, selected, rules_only=rules_only)
@@ -337,12 +317,12 @@ def run_llm_analysis(bundle: EvidenceBundle, rules: tuple[RetroRule, ...], specs
         observations.extend(hits)
         dropped += dropped_hits
         if not rules_only:
-            props, dropped_props = _ground_proposed_rules(response.get("proposed_rules"), configured_ids, batch_map)
-            raw_proposed.extend(props)
+            props, dropped_props = _ground_proposed_rules(response.get("proposed_rules"), seen_ids, batch_map)
+            proposed_rules.extend(props)
             dropped += dropped_props
     notes.extend(runner.notes)
     if dropped:
-        notes.append(f"llm: dropped {dropped} ungrounded or invalid item(s)")
+        notes.append(f"llm: dropped {dropped} ungrounded, duplicate, or invalid item(s)")
     active = runner.active_spec
     processed: dict[str, Any] = {
         "backend": active.backend if active else None,
@@ -353,7 +333,7 @@ def run_llm_analysis(bundle: EvidenceBundle, rules: tuple[RetroRule, ...], specs
     }
     return LlmAnalysisResult(
         observations=observations,
-        proposed_rules=_merge_proposed(raw_proposed),
+        proposed_rules=proposed_rules,
         processed=processed,
         notes=notes,
     )
