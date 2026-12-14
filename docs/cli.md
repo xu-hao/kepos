@@ -67,8 +67,8 @@ configured ceilings:
   already exists, `--init` refuses with exit `2`.
 - `--tighten` lowers recorded entries that shrank and deletes entries that are now at or
   below the configured ceiling (or whose file was removed). It never raises any override
-  and never alters your configured ceilings; if unbaselined violations remain, it reports
-  them without writing and exits `1`.
+  and never alters your configured ceilings; it still writes any applicable tightenings
+  while reporting remaining violations and exiting `1`.
 - `--allow-increase --reason "..."` explicitly raises or adds baseline overrides for
   current violations and appends an audit record (`category`, `key`, `metric`, `old`,
   `new`, `reason`) to `ratchets.increases`. A non-empty `--reason` is required.
