@@ -312,6 +312,76 @@ def test_mid_run_failover_switches_backend_on_second_batch(tmp_path: Path) -> No
     assert any("failing over to 'command'" in note for note in runner.notes)
 
 
+def test_openai_compat_env_file_precedence_parsing_and_failover(tmp_path: Path) -> None:
+    seen_auth: list[str | None] = []
+
+    def handler(_p: str, headers: dict[str, str], _b: dict[str, Any]) -> tuple[int, str]:
+        seen_auth.append(headers.get("authorization"))
+        return 200, json.dumps({"choices": [{"message": {"content": json.dumps(VALID_REPLY)}}]})
+
+    secret_env = "tok-from-env-file-987654321"
+    secret_sib = "tok-from-sibling-111222333"
+    env_file = tmp_path / "custom.env"
+    env_file.write_text(
+        "# leading comment\n"
+        "\n"
+        f'export API_TOKEN="{secret_env}"\n'
+        "SINGLE_QUOTED = 'single-val'\n"
+        "PLAIN_VAL = unquoted-val # trailing comment\n",
+        encoding="utf-8",
+    )
+    sib_file = tmp_path / ".env"
+    sib_file.write_text(f"API_TOKEN={secret_sib}\n", encoding="utf-8")
+
+    server, thread, base_url = _start_server(handler)
+    try:
+        # 1. os.environ takes precedence over both env_file and sibling .env.
+        spec_both = BackendSpec("openai-compat", model="m", base_url=base_url, api_key_env="API_TOKEN",
+                                env_file=str(env_file), fallback_env_file=str(sib_file))
+        assert build_backend(spec_both, {"API_TOKEN": "from-environ"}).complete("p", SCHEMA) == VALID_REPLY
+        # 2. Explicit env_file supplies export KEY="..." value when env var is unset/empty.
+        assert build_backend(spec_both, {"API_TOKEN": "  "}).complete("p", SCHEMA) == VALID_REPLY
+        # 3. Single-quoted and inline-commented values parse cleanly.
+        spec_single = BackendSpec("openai-compat", model="m", base_url=base_url, api_key_env="SINGLE_QUOTED",
+                                  env_file=str(env_file))
+        assert build_backend(spec_single, {}).complete("p", SCHEMA) == VALID_REPLY
+        spec_plain = BackendSpec("openai-compat", model="m", base_url=base_url, api_key_env="PLAIN_VAL",
+                                 env_file=str(env_file))
+        assert build_backend(spec_plain, {}).complete("p", SCHEMA) == VALID_REPLY
+        # 4. Sibling .env is used when env_file is omitted.
+        spec_sib = BackendSpec("openai-compat", model="m", base_url=base_url, api_key_env="API_TOKEN",
+                               fallback_env_file=str(sib_file))
+        assert build_backend(spec_sib, {}).complete("p", SCHEMA) == VALID_REPLY
+
+        assert seen_auth == [
+            "Bearer from-environ", f"Bearer {secret_env}", "Bearer single-val",
+            "Bearer unquoted-val", f"Bearer {secret_sib}",
+        ]
+
+        # 5. Missing env_file fails over cleanly to the next backend without leaking secrets.
+        bin_dir = tmp_path / "bin"
+        ok_cmd = _make_script(bin_dir, "ok", "import json\nprint(json.dumps({'rule_hits': [], 'proposed_rules': []}))")
+        missing_spec = BackendSpec("openai-compat", model="m1", base_url=base_url, api_key_env="API_TOKEN",
+                                   env_file=str(tmp_path / "does-not-exist.env"))
+        absent_key_spec = BackendSpec("openai-compat", model="m2", base_url=base_url, api_key_env="MISSING_KEY",
+                                      env_file=str(env_file))
+        backup_spec = BackendSpec("command", model="backup", command=(str(ok_cmd),))
+        runner = FailoverRunner([
+            build_backend(missing_spec, {}),
+            build_backend(absent_key_spec, {}),
+            build_backend(backup_spec, {}),
+        ])
+        assert runner.complete("prompt", SCHEMA) == VALID_REPLY
+        assert [(a.model, a.status) for a in runner.attempts] == [
+            ("m1", "failed"), ("m2", "failed"), ("backup", "ok"),
+        ]
+        # Never leak any secret value from env_file in errors or notes.
+        combined = " ".join(str(a.error or "") for a in runner.attempts) + " " + " ".join(runner.notes)
+        assert secret_env not in combined and "single-val" not in combined
+    finally:
+        _stop_server(server, thread)
+
+
 def test_openai_compat_timeout_fails_over() -> None:
     def slow_handler(_p: str, _h: dict[str, str], _b: dict[str, Any]) -> tuple[int, str]:
         time.sleep(0.4)

@@ -30,7 +30,7 @@ def _isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (
         "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "CLAUDE_CONFIG_DIR", "CODEX_HOME",
         "KEPOS_LLM_CONFIG", "KEPOS_LLM_BACKEND", "KEPOS_LLM_MODEL", "KEPOS_LLM_EFFORT",
-        "KEPOS_LLM_BASE_URL", "KEPOS_LLM_API_KEY_ENV",
+        "KEPOS_LLM_BASE_URL", "KEPOS_LLM_API_KEY_ENV", "KEPOS_LLM_ENV_FILE",
     ):
         monkeypatch.delenv(name, raising=False)
 

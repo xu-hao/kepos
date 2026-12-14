@@ -31,6 +31,8 @@ AUTH_PATTERN = re.compile(
     r"not logged in|logged out|login required|authentication|auth(?:orization)? failed|please log in"
 )
 CODE_FENCE = re.compile(r"^\s*```(?:json)?\s*\n(.*?)\n\s*```\s*$", re.DOTALL | re.IGNORECASE)
+EXPORT_PREFIX = re.compile(r"^export\s+")
+INLINE_COMMENT = re.compile(r"\s+#.*$")
 
 
 class LlmRuntimeError(Exception):
@@ -259,6 +261,53 @@ def _extract_openai_content(payload: dict[str, Any]) -> dict[str, Any]:
     return _parse_json_dict(content, "openai-compat")
 
 
+def _unquote_env_value(raw: str) -> str:
+    value = raw.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        inner = value[1:-1]
+        if value[0] == '"':
+            return inner.replace('\\"', '"').replace("\\\\", "\\")
+        return inner
+    return INLINE_COMMENT.sub("", value).strip()
+
+
+def read_env_file(path: Path) -> dict[str, str]:
+    """Read ``KEY=VALUE`` pairs from a ``.env`` file (ignoring blank lines and ``#`` comments)."""
+
+    values: dict[str, str] = {}
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = EXPORT_PREFIX.sub("", line)
+        key, sep, rest = line.partition("=")
+        name = key.strip()
+        if not sep or not name:
+            continue
+        values[name] = _unquote_env_value(rest)
+    return values
+
+
+def _resolve_api_key(spec: BackendSpec, environ: Mapping[str, str]) -> str:
+    assert spec.api_key_env is not None
+    direct = environ.get(spec.api_key_env, "").strip()
+    if direct:
+        return direct
+    target = spec.env_file or spec.fallback_env_file
+    if target is None:
+        raise LlmRuntimeError("missing_api_key", f"environment variable {spec.api_key_env} is not set")
+    label = "env_file" if spec.env_file else "sibling .env"
+    try:
+        loaded = read_env_file(Path(target))
+    except (OSError, UnicodeDecodeError) as exc:
+        reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else type(exc).__name__
+        raise LlmRuntimeError("missing_api_key", f"cannot read {label} for {spec.api_key_env}: {reason}") from exc
+    token = loaded.get(spec.api_key_env, "").strip()
+    if not token:
+        raise LlmRuntimeError("missing_api_key", f"{spec.api_key_env} is not set in environment or {label}")
+    return token
+
+
 @dataclass(frozen=True)
 class OpenAICompatBackend:
     spec: BackendSpec
@@ -268,9 +317,7 @@ class OpenAICompatBackend:
         env = os.environ if self.environ is None else self.environ
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self.spec.api_key_env:
-            token = env.get(self.spec.api_key_env, "").strip()
-            if not token:
-                raise LlmRuntimeError("missing_api_key", f"environment variable {self.spec.api_key_env} is not set")
+            token = _resolve_api_key(self.spec, env)
             headers["Authorization"] = f"Bearer {token}"
         assert self.spec.base_url is not None
         url = f"{self.spec.base_url.rstrip('/')}/chat/completions"

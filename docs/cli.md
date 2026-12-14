@@ -239,10 +239,12 @@ Key guarantees of `--llm`:
 - **Confinement & ordered failover:** CLI backends (`agy`, `claude`, `codex`, `command`)
   run with `cwd` set to a fresh empty temporary directory outside the repository so they
   cannot touch workspace files and their own turns are never mined back. On quota/429,
-  missing CLI, auth/401/403, missing `api_key_env`, timeout, HTTP 5xx, network errors, or
-  invalid JSON, `kepos` automatically fails over to the next configured backend and sticks
-  to the first working backend for remaining batches. If all backends fail, `kepos retro`
-  exits `2` listing every attempt and leaves `state.llm` untouched.
+  missing CLI, auth/401/403, missing `api_key_env` (checked in process environment, then
+  `env_file`, else sibling `.env` such as `~/.config/kepos/.env`), missing/unreadable
+  `env_file`, timeout, HTTP 5xx, network errors, or invalid JSON, `kepos` automatically
+  fails over to the next configured backend and sticks to the first working backend for
+  remaining batches. If all backends fail, `kepos retro` exits `2` listing every attempt
+  and leaves `state.llm` untouched.
 
 ## `kepos backlog`
 

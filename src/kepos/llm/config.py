@@ -31,8 +31,10 @@ SECRET_PREFIXES = (
     "sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_",
     "github_pat_", "glpat-", "aiza", "akia", "asia", "ya29.", "xox", "npm_", "pypi-", "bearer ",
 )
-ENTRY_KEYS = frozenset({"backend", "model", "effort", "base_url", "api_key_env", "command", "timeout_seconds"})
-SHORTHAND_ONLY_KEYS = ENTRY_KEYS - {"timeout_seconds"}
+ENTRY_KEYS = frozenset({
+    "backend", "model", "effort", "base_url", "api_key_env", "env_file", "command", "timeout_seconds",
+})
+SHORTHAND_ONLY_KEYS = ENTRY_KEYS - {"timeout_seconds", "env_file"}
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,8 @@ class BackendSpec:
     effort: str | None = None
     base_url: str | None = None
     api_key_env: str | None = None
+    env_file: str | None = None
+    fallback_env_file: str | None = None
     command: tuple[str, ...] = ()
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
 
@@ -67,24 +71,50 @@ def _read_toml(path: Path) -> dict[str, Any]:
         raise KeposError(f"{path}: cannot read LLM config: {exc}") from exc
 
 
+def _expand_home(raw: str, environ: Mapping[str, str]) -> str:
+    if raw == "~" or raw.startswith("~/"):
+        home = environ.get("HOME")
+        if home:
+            return home + raw[1:]
+    return os.path.expanduser(raw)
+
+
+def _resolve_env_file(where: str, value: Any, base_dir: Path | None, environ: Mapping[str, str]) -> str:
+    text = _validate_opt_str(where, value)
+    if text is None:
+        raise KeposError(f"{where} must be a non-empty path string")
+    expanded = Path(_expand_home(text, environ))
+    if not expanded.is_absolute() and base_dir is not None:
+        return str((base_dir / expanded).resolve())
+    return str(expanded)
+
+
+def _default_config_dir(environ: Mapping[str, str]) -> Path:
+    xdg = environ.get("XDG_CONFIG_HOME", "").strip()
+    if xdg:
+        return Path(_expand_home(xdg, environ)) / "kepos"
+    home = environ.get("HOME") or os.path.expanduser("~")
+    return Path(home) / ".config" / "kepos"
+
+
 def find_llm_config(config_path: Path | None, environ: Mapping[str, str]) -> Path | None:
     """Locate the machine-local LLM config file in strict precedence order."""
 
     if config_path is not None:
-        resolved = config_path.expanduser()
+        resolved = Path(_expand_home(str(config_path), environ))
         if not resolved.is_file():
             raise KeposError(f"--llm-config file not found: {config_path}")
         return resolved
     env_path = environ.get("KEPOS_LLM_CONFIG", "").strip()
     if env_path:
-        resolved = Path(os.path.expanduser(env_path))
+        resolved = Path(_expand_home(env_path, environ))
         if not resolved.is_file():
             raise KeposError(f"KEPOS_LLM_CONFIG file not found: {env_path}")
         return resolved
     candidates: list[Path] = []
     xdg = environ.get("XDG_CONFIG_HOME", "").strip()
     if xdg:
-        candidates.append(Path(os.path.expanduser(xdg)) / "kepos" / "config.toml")
+        candidates.append(Path(_expand_home(xdg, environ)) / "kepos" / "config.toml")
     home = environ.get("HOME") or os.path.expanduser("~")
     candidates.append(Path(home) / ".config" / "kepos" / "config.toml")
     for candidate in candidates:
@@ -177,7 +207,8 @@ def _validate_backend_fields(where: str, spec: BackendSpec) -> BackendSpec:
     return spec
 
 
-def _parse_entry(where: str, raw: Any, default_timeout: float) -> BackendSpec:
+def _parse_entry(where: str, raw: Any, default_timeout: float, default_env_file: str | None,
+                 base_dir: Path, environ: Mapping[str, str]) -> BackendSpec:
     if not isinstance(raw, dict):
         raise KeposError(f"{where} must be a table")
     _reject_secret_keys(where, raw)
@@ -191,15 +222,19 @@ def _parse_entry(where: str, raw: Any, default_timeout: float) -> BackendSpec:
     effort = _validate_opt_str(f"{where}.effort", raw.get("effort"))
     base_url = _validate_base_url(f"{where}.base_url", raw["base_url"]) if "base_url" in raw else None
     api_key_env = validate_api_key_env(f"{where}.api_key_env", raw["api_key_env"]) if "api_key_env" in raw else None
+    env_file = (
+        _resolve_env_file(f"{where}.env_file", raw["env_file"], base_dir, environ)
+        if "env_file" in raw else default_env_file
+    )
     command = _validate_command(f"{where}.command", raw["command"]) if "command" in raw else ()
     timeout = _validate_timeout(f"{where}.timeout_seconds", raw["timeout_seconds"]) if "timeout_seconds" in raw else (
         default_timeout
     )
-    spec = BackendSpec(backend.strip(), model, effort, base_url, api_key_env, command, timeout)
+    spec = BackendSpec(backend.strip(), model, effort, base_url, api_key_env, env_file, None, command, timeout)
     return _validate_backend_fields(where, spec)
 
 
-def _parse_config_file(path: Path) -> list[BackendSpec]:
+def _parse_config_file(path: Path, environ: Mapping[str, str]) -> list[BackendSpec]:
     data = _read_toml(path)
     label = str(path)
     _reject_secret_keys(label, data)
@@ -220,10 +255,11 @@ def _parse_config_file(path: Path) -> list[BackendSpec]:
         return []
     if not isinstance(llm, dict):
         raise KeposError(f"{label}: [retro.llm] must be a table")
-    return _parse_llm_section(f"{label}: [retro.llm]", llm)
+    return _parse_llm_section(f"{label}: [retro.llm]", llm, path.parent, environ)
 
 
-def _parse_llm_section(where: str, llm: dict[str, Any]) -> list[BackendSpec]:
+def _parse_llm_section(where: str, llm: dict[str, Any], base_dir: Path,
+                       environ: Mapping[str, str]) -> list[BackendSpec]:
     _reject_secret_keys(where, llm)
     unknown = sorted(set(llm) - (ENTRY_KEYS | {"backends"}))
     if unknown:
@@ -231,6 +267,9 @@ def _parse_llm_section(where: str, llm: dict[str, Any]) -> list[BackendSpec]:
     default_timeout = _validate_timeout(f"{where}.timeout_seconds", llm["timeout_seconds"]) if (
         "timeout_seconds" in llm
     ) else DEFAULT_TIMEOUT_SECONDS
+    default_env_file = (
+        _resolve_env_file(f"{where}.env_file", llm["env_file"], base_dir, environ) if "env_file" in llm else None
+    )
     if "backends" in llm:
         conflict = sorted(set(llm) & SHORTHAND_ONLY_KEYS)
         if conflict:
@@ -238,10 +277,13 @@ def _parse_llm_section(where: str, llm: dict[str, Any]) -> list[BackendSpec]:
         items = llm["backends"]
         if not isinstance(items, list) or not items:
             raise KeposError(f"{where}.backends must be a non-empty array of tables ([[retro.llm.backends]])")
-        return [_parse_entry(f"{where}.backends[{idx}]", item, default_timeout) for idx, item in enumerate(items)]
+        return [
+            _parse_entry(f"{where}.backends[{idx}]", item, default_timeout, default_env_file, base_dir, environ)
+            for idx, item in enumerate(items)
+        ]
     if not llm:
         return []
-    return [_parse_entry(where, llm, DEFAULT_TIMEOUT_SECONDS)]
+    return [_parse_entry(where, llm, DEFAULT_TIMEOUT_SECONDS, None, base_dir, environ)]
 
 
 def _read_overrides(overrides: LlmOverrides, environ: Mapping[str, str]) -> dict[str, str | None]:
@@ -250,6 +292,7 @@ def _read_overrides(overrides: LlmOverrides, environ: Mapping[str, str]) -> dict
     raw_effort = overrides.effort if overrides.effort is not None else environ.get("KEPOS_LLM_EFFORT")
     raw_url = environ.get("KEPOS_LLM_BASE_URL")
     raw_key_env = environ.get("KEPOS_LLM_API_KEY_ENV")
+    raw_env_file = environ.get("KEPOS_LLM_ENV_FILE")
     backend = _validate_opt_str("backend override", raw_backend) if raw_backend not in (None, "") else None
     if backend is not None and backend not in VALID_BACKENDS:
         raise KeposError(f"unknown LLM backend {backend!r}; known: {list(VALID_BACKENDS)}")
@@ -257,20 +300,31 @@ def _read_overrides(overrides: LlmOverrides, environ: Mapping[str, str]) -> dict
     effort = _validate_opt_str("effort override", raw_effort) if raw_effort not in (None, "") else None
     base_url = _validate_base_url("KEPOS_LLM_BASE_URL", raw_url) if raw_url not in (None, "") else None
     api_key_env = validate_api_key_env("KEPOS_LLM_API_KEY_ENV", raw_key_env) if raw_key_env not in (None, "") else None
-    return {"backend": backend, "model": model, "effort": effort, "base_url": base_url, "api_key_env": api_key_env}
+    env_file = (
+        _resolve_env_file("KEPOS_LLM_ENV_FILE", raw_env_file, None, environ)
+        if raw_env_file not in (None, "") else None
+    )
+    return {
+        "backend": backend, "model": model, "effort": effort,
+        "base_url": base_url, "api_key_env": api_key_env, "env_file": env_file,
+    }
 
 
-def _apply_override(spec: BackendSpec, values: Mapping[str, str | None]) -> BackendSpec:
+def _apply_override(spec: BackendSpec, values: Mapping[str, str | None], sibling_env: str | None) -> BackendSpec:
     updates: dict[str, Any] = {}
     if values["model"] is not None:
         updates["model"] = values["model"]
     if values["effort"] is not None:
         updates["effort"] = values["effort"]
+    if values["env_file"] is not None:
+        updates["env_file"] = values["env_file"]
     if spec.backend == "openai-compat":
         if values["base_url"] is not None:
             updates["base_url"] = values["base_url"]
         if values["api_key_env"] is not None:
             updates["api_key_env"] = values["api_key_env"]
+        if updates.get("env_file", spec.env_file) is None and sibling_env is not None:
+            updates["fallback_env_file"] = sibling_env
     return _validate_backend_fields(f"backend '{spec.backend}'", replace(spec, **updates))
 
 
@@ -282,18 +336,23 @@ def load_llm_backends(overrides: LlmOverrides | None = None,
     env = os.environ if environ is None else environ
     values = _read_overrides(opts, env)
     config_file = find_llm_config(opts.config_path, env)
-    configured = _parse_config_file(config_file) if config_file is not None else []
+    configured = _parse_config_file(config_file, env) if config_file is not None else []
+    config_dir = config_file.parent if config_file is not None else _default_config_dir(env)
+    sibling = config_dir / ".env"
+    sibling_env = str(sibling) if sibling.is_file() else None
     target = values["backend"]
     if target is not None:
         matched = [spec for spec in configured if spec.backend == target]
         if matched:
-            return [_apply_override(spec, values) for spec in matched]
+            return [_apply_override(spec, values, sibling_env) for spec in matched]
         fresh = BackendSpec(
             backend=target,
             model=values["model"],
             effort=values["effort"],
             base_url=values["base_url"] if target == "openai-compat" else None,
             api_key_env=values["api_key_env"] if target == "openai-compat" else None,
+            env_file=values["env_file"],
+            fallback_env_file=sibling_env if target == "openai-compat" and values["env_file"] is None else None,
         )
         return [_validate_backend_fields(f"backend '{target}'", fresh)]
     if not configured:
@@ -301,4 +360,4 @@ def load_llm_backends(overrides: LlmOverrides | None = None,
             "no LLM backend configured; add [retro.llm] or [[retro.llm.backends]] to "
             "~/.config/kepos/config.toml (or pass --llm-config / --llm-backend)"
         )
-    return [_apply_override(spec, values) for spec in configured]
+    return [_apply_override(spec, values, sibling_env) for spec in configured]

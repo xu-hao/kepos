@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import stat
 import sys
+import threading
 import tomllib
 
 import pytest
@@ -353,6 +355,68 @@ def test_cli_multi_backend_failover_and_transcript_confinement(
     assert llm_meta["backend"] == "command" and llm_meta["model"] == "secondary"
     assert [(a["model"], a["status"]) for a in llm_meta["attempts"]] == [("primary", "failed"), ("secondary", "ok")]
     assert any("failing over" in note for note in payload["notes"])
+
+
+def test_cli_sibling_dotenv_and_env_file_never_leak_secrets(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, log, _ = _setup_repo(tmp_path, monkeypatch)
+    secret_val = "topsecret-provider-token-987654321"
+    seen_auth: list[str | None] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            seen_auth.append(self.headers.get("Authorization"))
+            reply = json.dumps({
+                "choices": [{"message": {"content": json.dumps({
+                    "rule_hits": [{"rule_id": "no-bare-retry", "summary": "hit", "evidence_ids": ["E1"]}],
+                    "proposed_rules": [],
+                })}}]
+            }).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(reply)))
+            self.end_headers()
+            self.wfile.write(reply)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base_url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        cfg_dir = tmp_path / "local-cfg"
+        cfg = write(
+            cfg_dir,
+            "config.toml",
+            f"[[retro.llm.backends]]\nbackend = 'openai-compat'\nbase_url = '{base_url}'\n"
+            "model = 'broken'\napi_key_env = 'MY_TEST_LLM_KEY'\nenv_file = 'missing.env'\n\n"
+            f"[[retro.llm.backends]]\nbackend = 'openai-compat'\nbase_url = '{base_url}'\n"
+            "model = 'sibling-ok'\napi_key_env = 'MY_TEST_LLM_KEY'\n",
+        )
+        write(cfg_dir, ".env", f'# local secrets\nexport MY_TEST_LLM_KEY="{secret_val}"\n')
+        monkeypatch.delenv("MY_TEST_LLM_KEY", raising=False)
+
+        dry = retro(repo, capsys, monkeypatch, "--gate-log", str(log), "--llm", "--llm-dry-run",
+                    "--llm-config", str(cfg))
+        assert secret_val not in json.dumps(dry)
+
+        payload = retro(repo, capsys, monkeypatch, "--gate-log", str(log), "--llm", "--llm-config", str(cfg))
+        assert seen_auth == [f"Bearer {secret_val}"]
+        assert payload["processed"]["llm"]["model"] == "sibling-ok"
+        assert [(a["model"], a["status"]) for a in payload["processed"]["llm"]["attempts"]] == [
+            ("broken", "failed"), ("sibling-ok", "ok"),
+        ]
+        assert secret_val not in json.dumps(payload)
+        assert secret_val not in Path(payload["state"]).read_text(encoding="utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 def test_batch_truncation_adds_clear_note(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

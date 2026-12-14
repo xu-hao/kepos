@@ -12,11 +12,12 @@ All notable changes to `kepos` are documented in this file.
     in tracked policy.
   - Added machine-local backend configuration (`--llm-config`, `KEPOS_LLM_CONFIG`,
     `$XDG_CONFIG_HOME/kepos/config.toml`, `~/.config/kepos/config.toml`), `[retro.llm]`
-    shorthand and `[[retro.llm.backends]]` failover chains, env/CLI overrides, literal
-    secret rejection, and 5 zero-dependency adapters (`agy`, `claude`, `codex`,
-    `openai-compat` via `urllib.request`, and `command` speaking `kepos-llm-request-v1`)
-    confined to empty temporary working directories with sticky-winner failover across
-    quota/auth/missing-CLI/timeout/5xx/network/invalid-JSON errors.
+    shorthand and `[[retro.llm.backends]]` failover chains, env/CLI overrides, optional
+    `env_file` / `KEPOS_LLM_ENV_FILE` and sibling `.env` (`~/.config/kepos/.env`) lookup
+    for `api_key_env`, literal secret rejection, and 5 zero-dependency adapters (`agy`,
+    `claude`, `codex`, `openai-compat` via `urllib.request`, and `command` speaking
+    `kepos-llm-request-v1`) confined to empty temporary working directories with
+    sticky-winner failover across quota/auth/missing-CLI/missing-env-file/timeout/5xx/network/invalid-JSON errors.
   - Added a separate additive `"llm"` cursor section in `watermarks.json`, redacted
     untrusted-telemetry batching (`E1..En`), mandatory evidence grounding
     (`dropped_ungrounded`), 1st-occurrence surfacing for `llm-rule` (`kind = "rule:<id>"`,

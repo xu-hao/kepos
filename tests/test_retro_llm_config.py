@@ -83,6 +83,8 @@ origin = "learned"
         ("[[retro.llm.backends]]\nbackend = 'command'\ncommand = ['sh']\n", "unknown key retro.llm"),
         ("[retro]\nbase_url = 'https://api.example.com'\n", "unknown key retro.base_url"),
         ("[retro]\napi_key = 'secret'\n", "unknown key retro.api_key"),
+        ("[retro]\nenv_file = '.env'\n", "unknown key retro.env_file"),
+        ("[[retro.rules]]\nid = 'a'\ndescription = 'x'\nenv_file = '.env'\n", "unknown keys"),
         ("[llm]\nbackend = 'agy'\n", "unknown section [llm]"),
     ],
 )
@@ -258,6 +260,8 @@ api_key_env = "CFG_KEY"
          "api_key_env = 'AIzaSyDummyKey123456789012345678901234'\n", "not a literal secret"),
         ("[retro.llm]\nbackend = 'agy'\ntimeout_seconds = 0\n", "positive number"),
         ("[retro.llm]\nbackend = 'agy'\ntimeout_seconds = true\n", "positive number"),
+        ("[retro.llm]\nbackend = 'openai-compat'\nbase_url = 'https://a.test/v1'\nmodel = 'm'\nenv_file = '   '\n",
+         "non-empty string"),
         ("[retro.llm]\nbackend = 'agy'\n[[retro.llm.backends]]\nbackend = 'claude'\n", "cannot combine"),
         ("[other]\nx = 1\n", "unknown top-level"),
     ],
@@ -277,3 +281,49 @@ def test_missing_config_and_secret_env_override_rejected(tmp_path: Path) -> None
         load_llm_backends(environ={"HOME": str(tmp_path)})
     with pytest.raises(KeposError, match="not a literal secret"):
         load_llm_backends(LlmOverrides(backend="agy"), environ={"KEPOS_LLM_API_KEY_ENV": "sk-live-secret1234567890"})
+
+
+def test_env_file_relative_tilde_inheritance_and_sibling_discovery(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    cfg_dir = tmp_path / "conf"
+    cfg = write(
+        cfg_dir,
+        "config.toml",
+        """
+[retro.llm]
+env_file = "secrets/.env"
+
+[[retro.llm.backends]]
+backend = "openai-compat"
+base_url = "https://api.example.com/v1"
+model = "m1"
+api_key_env = "KEY_ONE"
+
+[[retro.llm.backends]]
+backend = "openai-compat"
+base_url = "https://api.example.com/v1"
+model = "m2"
+api_key_env = "KEY_TWO"
+env_file = "~/custom.env"
+""",
+    )
+    specs = load_llm_backends(LlmOverrides(config_path=cfg), environ={"HOME": str(home)})
+    assert specs[0].env_file == str((cfg_dir / "secrets" / ".env").resolve())
+    assert specs[1].env_file == str(home / "custom.env")
+
+    # KEPOS_LLM_ENV_FILE overrides configured env_file.
+    override_env = str(tmp_path / "override.env")
+    overridden = load_llm_backends(LlmOverrides(config_path=cfg),
+                                   environ={"HOME": str(home), "KEPOS_LLM_ENV_FILE": override_env})
+    assert [s.env_file for s in overridden] == [override_env, override_env]
+
+    # Sibling .env next to config.toml is discovered automatically when env_file is omitted.
+    sib_dir = tmp_path / "sib"
+    sib_cfg = write(
+        sib_dir,
+        "config.toml",
+        "[retro.llm]\nbackend = 'openai-compat'\nbase_url = 'https://a.test/v1'\nmodel = 'm'\napi_key_env = 'K'\n",
+    )
+    sib_env = write(sib_dir, ".env", "K=val\n")
+    [spec] = load_llm_backends(LlmOverrides(config_path=sib_cfg), environ={"HOME": str(home)})
+    assert spec.env_file is None and spec.fallback_env_file == str(sib_env)

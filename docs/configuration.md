@@ -176,6 +176,7 @@ backend = "openai-compat"
 base_url = "https://api.example.com/v1"
 model = "gpt-4.1-mini"
 api_key_env = "OPENAI_API_KEY"
+env_file = ".env"  # optional; relative to config.toml (~ expanded)
 
 [[retro.llm.backends]]
 backend = "command"
@@ -201,10 +202,28 @@ Supported backends:
 | `command` | Custom executable speaking [`kepos-llm-request-v1`](reference.md#kepos-llm-request-v1) on stdin/stdout | `backend`, `command` |
 
 Environment overrides (`KEPOS_LLM_BACKEND`, `KEPOS_LLM_MODEL`, `KEPOS_LLM_EFFORT`,
-`KEPOS_LLM_BASE_URL`, `KEPOS_LLM_API_KEY_ENV`) and CLI flags (`--llm-backend`,
-`--llm-model`, `--llm-effort`) apply on top (`CLI > env > config file`). Literal secret
-keys (`api_key`, `token`, `secret`, `password`, etc.), secret-shaped values in
-`api_key_env`, and embedded URL credentials are rejected immediately with exit code `2`.
+`KEPOS_LLM_BASE_URL`, `KEPOS_LLM_API_KEY_ENV`, `KEPOS_LLM_ENV_FILE`) and CLI flags
+(`--llm-backend`, `--llm-model`, `--llm-effort`) apply on top (`CLI > env > config file`).
+Literal secret keys (`api_key`, `token`, `secret`, `password`, etc.), secret-shaped values
+in `api_key_env`, and embedded URL credentials are rejected immediately with exit code `2`.
+
+### Resolving `api_key_env` from `.env` files (`env_file`)
+
+For `openai-compat` backends that set `api_key_env`, `kepos` resolves the bearer token in
+strict order:
+
+1. The live process environment (`os.environ[api_key_env]`), if set and non-empty.
+2. An explicit `env_file = "<path>"` configured on `[retro.llm]`, the backend entry, or
+   `KEPOS_LLM_ENV_FILE` (`~` expanded; relative paths resolved relative to the `config.toml`
+   directory).
+3. If `env_file` is omitted, a sibling `.env` file next to `config.toml` (for example
+   `~/.config/kepos/.env`) if it exists.
+
+`.env` files support `KEY=VALUE` lines, optional leading `export `, matching single or
+double quotes, blank lines, and `#` comments. If an explicit `env_file` is missing,
+unreadable, or does not define `api_key_env`, that backend fails over cleanly to the next
+configured backend without ever logging or returning secret values. Tracked `kepos.toml`
+never accepts `env_file` (exit `2`).
 
 (ratchet-baseline)=
 ## Ratchet baseline
