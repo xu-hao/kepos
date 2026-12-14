@@ -1,4 +1,4 @@
-"""Synthetic repositories and host transcripts for ``kepos scan`` tests, all under pytest temp dirs."""
+"""Synthetic repositories and host transcripts for ``kepos retro`` tests, all under pytest temp dirs."""
 
 from __future__ import annotations
 
@@ -30,18 +30,18 @@ def commit(repo: Path, subject: str, files: dict[str, str], monkeypatch: pytest.
     return git(["rev-parse", "HEAD"], repo)
 
 
-def scan(repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
-         *args: str) -> dict[str, Any]:
-    code, payload = kepos_json(["scan", *args], repo, capsys, monkeypatch)
+def retro(repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+          *args: str) -> dict[str, Any]:
+    code, payload = kepos_json(["retro", *args], repo, capsys, monkeypatch)
     assert code == 0, payload
     return payload
 
 
-def queued(repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
-           *args: str) -> dict[tuple[str, str], dict[str, Any]]:
-    """Return every smell in ``kepos queue`` keyed by ``(kind, key)``."""
+def backlogged(repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+               *args: str) -> dict[tuple[str, str], dict[str, Any]]:
+    """Return every smell in ``kepos backlog`` keyed by ``(kind, key)``."""
 
-    code, payload = kepos_json(["queue", "list", "--all", *args], repo, capsys, monkeypatch)
+    code, payload = kepos_json(["backlog", "list", "--all", *args], repo, capsys, monkeypatch)
     assert code == 0, payload
     return {(item["kind"], item["key"]): item for item in payload["items"]}
 

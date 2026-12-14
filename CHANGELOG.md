@@ -2,6 +2,26 @@
 
 All notable changes to `kepos` are documented in this file.
 
+## Unreleased
+
+- **Breaking (pre-PyPI Agile terminology clean break):**
+  - Renamed CLI subcommands `kepos check` → `kepos gate`, `kepos scan` → `kepos retro`
+    (flag `--enqueue` → `--backlog`), and `kepos queue` → `kepos backlog`; kept
+    `kepos ratchet` and `kepos store` (`#27`).
+  - Renamed policy sections `[queue]` → `[backlog]` (`promote_threshold`) and `[scan]` →
+    `[retro]` (`gate_logs`) (`#27`).
+  - Renamed versioned JSON and state formats `kepos-check-v1` → `kepos-gate-v1`,
+    `kepos-scan-v1` → `kepos-retro-v1` (finding ID prefix `ks-` → `kr-`, JSON field
+    `enqueued` → `backlog`), `kepos-scan-state-v1` → `kepos-retro-state-v1`, and
+    `kepos-queue-v1` → `kepos-backlog-v1`, plus local state store filenames
+    `queue.sqlite3` → `backlog.sqlite3` and `scan.lock` → `retro.lock` (`#27`).
+  - Renamed the `prune` plugin skill (`skills/prune/SKILL.md`) to `refine`
+    (`skills/refine/SKILL.md`) across all host manifests and `AGENTS.snippet.md` (`#27`).
+- Rewrote `README.md` and `docs/` for newcomers: upfront positioning alongside
+  Ruff/mypy/ESLint, a side-by-side Quality Gate vs. Retrospective & Backlog comparison, a
+  Day 1 → Day 10 → Day 30 `kepos ratchet` walkthrough, realistic `kepos retro` sample
+  output, and plain-English openers for every CLI command (`#27`).
+
 ## 0.2.0 — 2026-12-08
 
 - `[context].ignore_managed_blocks` (default `true`) excludes well-formed, non-nested

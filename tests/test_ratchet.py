@@ -25,9 +25,9 @@ def _legacy(root: Path) -> None:
     write(root, "src/ok.py", "x = 1\n")
 
 
-def test_init_records_every_legacy_excess_and_check_passes(tmp_path, capsys, monkeypatch) -> None:
+def test_init_records_every_legacy_excess_and_gate_passes(tmp_path, capsys, monkeypatch) -> None:
     _legacy(tmp_path)
-    assert kepos(["check"], tmp_path, capsys, monkeypatch)[0] == 1
+    assert kepos(["gate"], tmp_path, capsys, monkeypatch)[0] == 1
     code, payload = kepos_json(["ratchet", "--init"], tmp_path, capsys, monkeypatch)
     assert code == 0 and payload["written"] is True
     assert payload["format"] == "kepos-ratchet-v1" and payload["remaining_violations"] == []
@@ -36,7 +36,7 @@ def test_init_records_every_legacy_excess_and_check_passes(tmp_path, capsys, mon
         "files": {"src/legacy.py": {"lines": 6}},
         "suppressions": {"src/legacy.py": {"noqa": 1}},
     }
-    code, report = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, report = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 0 and len(report["baselined"]) == 3
 
 
@@ -56,7 +56,7 @@ def test_init_creates_kepos_toml_with_defaults_when_missing(tmp_path, capsys, mo
     assert data["files"]["max_lines"] == 600 and data["context"]["max_bytes"] == 16384
     assert data["context"]["ignore_managed_blocks"] is True
     assert data["ratchets"] == {"suppressions": {"m.py": {"noqa": 1}}}
-    assert kepos(["check"], tmp_path, capsys, monkeypatch)[0] == 0
+    assert kepos(["gate"], tmp_path, capsys, monkeypatch)[0] == 0
 
 
 def test_init_refuses_when_a_baseline_exists(tmp_path, capsys, monkeypatch) -> None:
@@ -66,11 +66,11 @@ def test_init_refuses_when_a_baseline_exists(tmp_path, capsys, monkeypatch) -> N
     assert code == 2 and "baseline already exists" in err
 
 
-def test_growth_beyond_the_baseline_fails_check(tmp_path, capsys, monkeypatch) -> None:
+def test_growth_beyond_the_baseline_fails_gate(tmp_path, capsys, monkeypatch) -> None:
     _legacy(tmp_path)
     kepos(["ratchet", "--init"], tmp_path, capsys, monkeypatch)
     write(tmp_path, "src/legacy.py", _lines(6) + "import os  # noqa\nimport re  # noqa\n")
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 1
     assert {(v["rule"], v["value"], v["baseline"]) for v in payload["violations"]} == {
         ("file-lines", 8, 6), ("suppression-noqa", 2, 1)}
@@ -80,7 +80,7 @@ def test_new_split_file_fails_even_with_a_baseline(tmp_path, capsys, monkeypatch
     _legacy(tmp_path)
     kepos(["ratchet", "--init"], tmp_path, capsys, monkeypatch)
     write(tmp_path, "src/legacy_helpers2.py", "y = 1\n")
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 1
     assert [(v["rule"], v["path"]) for v in payload["violations"]] == [("split-name", "src/legacy_helpers2.py")]
 
@@ -90,14 +90,14 @@ def test_tighten_lowers_and_removes_entries(tmp_path, capsys, monkeypatch) -> No
     kepos(["ratchet", "--init"], tmp_path, capsys, monkeypatch)
     write(tmp_path, "src/legacy.py", _lines(4))
     (tmp_path / "src/legacy_part2.py").unlink()
-    code, report = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, report = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 0 and len(report["tightenable"]) == 3
     code, payload = kepos_json(["ratchet", "--tighten"], tmp_path, capsys, monkeypatch)
     assert code == 0 and payload["written"] is True
     assert sorted(c["action"] for c in payload["changes"]) == ["remove", "remove", "tighten"]
     assert _ratchets(tmp_path) == {"files": {"src/legacy.py": {"lines": 4}}}
     write(tmp_path, "src/legacy.py", _lines(5))
-    assert kepos(["check"], tmp_path, capsys, monkeypatch)[0] == 1
+    assert kepos(["gate"], tmp_path, capsys, monkeypatch)[0] == 1
 
 
 def test_tighten_never_raises_and_reports_remaining_violations(tmp_path, capsys, monkeypatch) -> None:
@@ -154,7 +154,7 @@ def test_allow_increase_raises_records_and_audits(tmp_path, capsys, monkeypatch)
         {"category": "files", "key": "src/legacy.py", "metric": "lines", "old": 6, "new": 8, "reason": reason},
         {"category": "split_names", "key": "src/new_part2.py", "metric": "name", "reason": reason},
     ]
-    assert kepos(["check"], tmp_path, capsys, monkeypatch)[0] == 0
+    assert kepos(["gate"], tmp_path, capsys, monkeypatch)[0] == 0
     kepos(["ratchet", "--tighten"], tmp_path, capsys, monkeypatch)
     assert len(_ratchets(tmp_path)["increases"]) == 2
 
@@ -168,7 +168,7 @@ def test_pyproject_tool_kepos_ratchets_round_trip(tmp_path, capsys, monkeypatch)
     assert data["tool"]["kepos"]["ratchets"] == {"files": {"big.py": {"lines": 5}}}
     assert data["tool"]["other"] == {"keep": True} and data["project"] == {"name": "demo"}
     assert not (tmp_path / "kepos.toml").exists()
-    assert kepos(["check"], tmp_path, capsys, monkeypatch)[0] == 0
+    assert kepos(["gate"], tmp_path, capsys, monkeypatch)[0] == 0
     write(tmp_path, "big.py", _lines(2))
     assert kepos(["ratchet", "--tighten"], tmp_path, capsys, monkeypatch)[0] == 0
     data = tomllib.loads((tmp_path / "pyproject.toml").read_text(encoding="utf-8"))
@@ -182,7 +182,7 @@ def test_function_and_symbol_keys_with_special_characters(tmp_path, capsys, monk
     ratchets = _ratchets(tmp_path)
     assert ratchets["functions"] == {'odd dir/we"ird.py::K.m': {"lines": 3}}
     assert ratchets["symbols"] == {'odd dir/we"ird.py::K': {"symbols": 2}}
-    assert kepos(["check"], tmp_path, capsys, monkeypatch)[0] == 0
+    assert kepos(["gate"], tmp_path, capsys, monkeypatch)[0] == 0
 
 
 def test_text_output_describes_changes(tmp_path, capsys, monkeypatch) -> None:
@@ -216,10 +216,10 @@ def test_context_ratchet_uses_post_stripping_counts(tmp_path, capsys, monkeypatc
 
     bigger_block = "\n<!-- tool:begin -->\n" + ("stamped line\n" * 30) + "<!-- tool:end -->\n"
     write(tmp_path, "AGENTS.md", prose + bigger_block)
-    assert kepos(["check"], tmp_path, capsys, monkeypatch)[0] == 0
+    assert kepos(["gate"], tmp_path, capsys, monkeypatch)[0] == 0
 
     write(tmp_path, "AGENTS.md", prose + "rule 5\n" + bigger_block)
-    assert kepos(["check"], tmp_path, capsys, monkeypatch)[0] == 1
+    assert kepos(["gate"], tmp_path, capsys, monkeypatch)[0] == 1
 
     write(tmp_path, "AGENTS.md", "r1\nr2\n" + bigger_block)
     code, tightened = kepos_json(["ratchet", "--tighten"], tmp_path, capsys, monkeypatch)

@@ -1,4 +1,4 @@
-"""Read-only Git invocation for ``kepos scan``."""
+"""Read-only Git invocation for ``kepos retro``."""
 
 from __future__ import annotations
 

@@ -35,11 +35,11 @@ def test_numbered_sibling_of_an_existing_module_is_flagged() -> None:
     assert not is_split_name("pkg/cli1.py", {"pkg/cli.py"})
 
 
-def test_check_reports_split_names(tmp_path, capsys, monkeypatch) -> None:
+def test_gate_reports_split_names(tmp_path, capsys, monkeypatch) -> None:
     write(tmp_path, "src/engine.py", "x = 1\n")
     write(tmp_path, "src/engine2.py", "y = 1\n")
     write(tmp_path, "src/engine_part2.py", "z = 1\n")
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 1
     assert [(v["rule"], v["path"]) for v in payload["violations"]] == [
         ("split-name", "src/engine2.py"), ("split-name", "src/engine_part2.py")]
@@ -48,6 +48,6 @@ def test_check_reports_split_names(tmp_path, capsys, monkeypatch) -> None:
 def test_allow_list_and_disable(tmp_path, capsys, monkeypatch) -> None:
     write(tmp_path, "src/engine_part2.py", "z = 1\n")
     write(tmp_path, "kepos.toml", "[split_names]\nallow = ['src/engine_part*.py']\n")
-    assert kepos_json(["check"], tmp_path, capsys, monkeypatch)[0] == 0
+    assert kepos_json(["gate"], tmp_path, capsys, monkeypatch)[0] == 0
     write(tmp_path, "kepos.toml", "[split_names]\nenabled = false\n")
-    assert kepos_json(["check"], tmp_path, capsys, monkeypatch)[0] == 0
+    assert kepos_json(["gate"], tmp_path, capsys, monkeypatch)[0] == 0

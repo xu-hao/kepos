@@ -5,11 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-CHECK_FORMAT = "kepos-check-v1"
+GATE_FORMAT = "kepos-gate-v1"
 RATCHET_FORMAT = "kepos-ratchet-v1"
 STORE_FORMAT = "kepos-store-v1"
-QUEUE_FORMAT = "kepos-queue-v1"
-SCAN_FORMAT = "kepos-scan-v1"
+BACKLOG_FORMAT = "kepos-backlog-v1"
+RETRO_FORMAT = "kepos-retro-v1"
 
 EXIT_OK = 0
 EXIT_VIOLATION = 1

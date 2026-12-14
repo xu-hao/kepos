@@ -38,7 +38,7 @@ def digest(*parts: object, length: int = 16) -> str:
 def fingerprint(source: str, kind: str, key: str) -> str:
     """Return the stable identifier of a friction class."""
 
-    return "ks-" + digest(source, kind, key)
+    return "kr-" + digest(source, kind, key)
 
 
 @dataclass(frozen=True)

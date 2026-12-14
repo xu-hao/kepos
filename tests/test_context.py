@@ -13,7 +13,7 @@ from kepos.measure import measure_size, strip_managed_blocks
 def test_agents_md_line_budget(tmp_path, capsys, monkeypatch) -> None:
     write(tmp_path, "kepos.toml", "[context]\nmax_lines = 5\n")
     write(tmp_path, "AGENTS.md", "rule\n" * 6)
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 1
     [item] = payload["violations"]
     assert (item["rule"], item["path"], item["value"], item["limit"]) == ("context-lines", "AGENTS.md", 6, 5)
@@ -22,7 +22,7 @@ def test_agents_md_line_budget(tmp_path, capsys, monkeypatch) -> None:
 def test_byte_budget_and_trailing_partial_line(tmp_path, capsys, monkeypatch) -> None:
     write(tmp_path, "kepos.toml", "[context]\nmax_lines = 1\nmax_bytes = 10\n")
     write(tmp_path, "SKILL.md", "one\ntwo")
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 1
     [item] = payload["violations"]
     assert (item["rule"], item["value"]) == ("context-lines", 2)
@@ -31,7 +31,7 @@ def test_byte_budget_and_trailing_partial_line(tmp_path, capsys, monkeypatch) ->
 def test_bytes_violation(tmp_path, capsys, monkeypatch) -> None:
     write(tmp_path, "kepos.toml", "[context]\nmax_bytes = 10\n")
     write(tmp_path, "CLAUDE.md", "x" * 11 + "\n")
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert [v["rule"] for v in payload["violations"]] == ["context-bytes"]
     assert payload["violations"][0]["value"] == 12
 
@@ -40,7 +40,7 @@ def test_nested_skill_files_are_budgeted(tmp_path, capsys, monkeypatch) -> None:
     write(tmp_path, "kepos.toml", "[context]\nmax_lines = 2\n")
     write(tmp_path, "skills/deploy/SKILL.md", "a\nb\nc\n")
     write(tmp_path, "skills/review/SKILL.md", "a\n")
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert [v["path"] for v in payload["violations"]] == ["skills/deploy/SKILL.md"]
     assert payload["summary"]["context_files"] == 2
 
@@ -49,7 +49,7 @@ def test_configured_index_docs_are_budgeted(tmp_path, capsys, monkeypatch) -> No
     write(tmp_path, "kepos.toml", "[context]\nfiles = ['AGENTS.md', 'docs/index.md']\nmax_lines = 2\n")
     write(tmp_path, "docs/index.md", "a\nb\nc\n")
     write(tmp_path, "docs/other.md", "a\nb\nc\n")
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert [v["path"] for v in payload["violations"]] == ["docs/index.md"]
 
 
@@ -57,7 +57,7 @@ def test_claude_symlink_to_agents_is_counted_once(tmp_path, capsys, monkeypatch)
     write(tmp_path, "kepos.toml", "[context]\nmax_lines = 2\n")
     write(tmp_path, "AGENTS.md", "a\nb\nc\n")
     os.symlink("AGENTS.md", tmp_path / "CLAUDE.md")
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert [v["path"] for v in payload["violations"]] == ["AGENTS.md"]
     assert payload["summary"]["context_files"] == 1
 
@@ -65,7 +65,7 @@ def test_claude_symlink_to_agents_is_counted_once(tmp_path, capsys, monkeypatch)
 def test_markdown_is_not_a_source_file_by_default(tmp_path, capsys, monkeypatch) -> None:
     write(tmp_path, "kepos.toml", "[files]\nmax_lines = 2\n")
     write(tmp_path, "README.md", "a\n" * 50 + "# noqa\n")
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 0
     assert payload["summary"]["files_scanned"] == 0
 
@@ -82,11 +82,11 @@ def test_managed_blocks_excluded_from_context_lines_and_bytes(tmp_path, capsys, 
     )
     write(tmp_path, "AGENTS.md", prose + stamped)
     write(tmp_path, "kepos.toml", f"[context]\nmax_lines = 3\nmax_bytes = {len(prose)}\n")
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 0, payload["violations"]
 
     write(tmp_path, "kepos.toml", f"[context]\nmax_lines = 2\nmax_bytes = {len(prose) - 1}\n")
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 1
     found = {(v["rule"], v["value"]) for v in payload["violations"]}
     assert found == {("context-lines", 3), ("context-bytes", len(prose))}
@@ -112,7 +112,7 @@ def test_managed_block_blank_separator_invariance(tmp_path, capsys, monkeypatch,
     assert strip_managed_blocks(content.encode("utf-8")) == base
     write(tmp_path, "kepos.toml", f"[context]\nmax_lines = 3\nmax_bytes = {len(base)}\n")
     write(tmp_path, "AGENTS.md", content)
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 0, payload["violations"]
 
 
@@ -137,7 +137,7 @@ def test_file_with_only_managed_blocks_measures_zero(tmp_path, capsys, monkeypat
     assert stripped == b"" and measure_size(stripped) == (0, 0)
     write(tmp_path, "kepos.toml", "[context]\nmax_lines = 0\nmax_bytes = 0\n")
     write(tmp_path, "AGENTS.md", only_blocks)
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 0, payload["violations"]
 
 
@@ -163,7 +163,7 @@ def test_ignore_managed_blocks_false_restores_whole_file_counts(tmp_path, capsys
     raw_lines, raw_bytes = measure_size(doc.encode("utf-8"))
     write(tmp_path, "AGENTS.md", doc)
     write(tmp_path, "kepos.toml", "[context]\nignore_managed_blocks = false\nmax_lines = 1\nmax_bytes = 9\n")
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 1
     found = {(v["rule"], v["value"]) for v in payload["violations"]}
     assert found == {("context-lines", raw_lines), ("context-bytes", raw_bytes)}
@@ -174,7 +174,7 @@ def test_ignore_managed_blocks_false_restores_whole_file_counts(tmp_path, capsys
         "pyproject.toml",
         "[project]\nname = 'x'\n\n[tool.kepos.context]\nignore_managed_blocks = false\nmax_lines = 1\n",
     )
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 1 and payload["violations"][0]["value"] == raw_lines
 
 
@@ -183,7 +183,7 @@ def test_source_files_do_not_strip_managed_blocks(tmp_path, capsys, monkeypatch)
     raw_lines, raw_bytes = measure_size(source.encode("utf-8"))
     write(tmp_path, "kepos.toml", "[files]\nmax_lines = 2\nmax_bytes = 20\n")
     write(tmp_path, "app.py", source)
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 1
     found = {(v["rule"], v["value"]) for v in payload["violations"]}
     assert found == {("file-lines", raw_lines), ("file-bytes", raw_bytes)}
@@ -219,7 +219,7 @@ def test_anti_gaming_malformed_and_inline_markers_stay_counted(
     expected_lines, expected_bytes = measure_size(malformed)
     write(tmp_path, "kepos.toml", "[context]\nmax_lines = 0\nmax_bytes = 0\n")
     (tmp_path / "AGENTS.md").write_bytes(malformed)
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 1
     found = {(v["rule"], v["value"]) for v in payload["violations"]}
     assert found == {("context-lines", expected_lines), ("context-bytes", expected_bytes)}
@@ -247,7 +247,7 @@ def test_nested_markers_strip_only_valid_non_nested_inner_pair(tmp_path, capsys,
     assert strip_managed_blocks(wrapped_outer) == expected
     write(tmp_path, "kepos.toml", "[context]\nmax_lines = 1\n")
     (tmp_path / "AGENTS.md").write_bytes(wrapped_outer)
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 1 and payload["violations"][0]["value"] == 5
 
 
@@ -269,7 +269,7 @@ def test_markers_inside_fenced_code_blocks_stay_counted(tmp_path, capsys, monkey
     expected_lines, _ = measure_size(fenced)
     write(tmp_path, "kepos.toml", "[context]\nmax_lines = 0\n")
     (tmp_path / "AGENTS.md").write_bytes(fenced)
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 1 and payload["violations"][0]["value"] == expected_lines
 
 

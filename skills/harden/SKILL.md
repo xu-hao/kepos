@@ -1,6 +1,6 @@
 ---
 name: harden
-description: Use when a mistake, review correction, revert, gate failure, or ready `kepos queue` smell recurs, or when an AGENTS.md rule describes something a tool could check. Elevates it up a strict subtract-first ladder — delete it or make the bad state unrepresentable, else a deterministic check, else a behavioral test — and deletes the superseded prose in the same change.
+description: Use when a mistake, review correction, revert, gate failure, or ready `kepos backlog` smell recurs, or when an AGENTS.md rule describes something a tool could check. Elevates it up a strict subtract-first ladder — delete it or make the bad state unrepresentable, else a deterministic check, else a behavioral test — and deletes the superseded prose in the same change.
 ---
 
 # harden
@@ -12,18 +12,18 @@ context and cannot be forgotten.
 
 ## When to use
 
-- `kepos queue list --status ready` shows a smell seen at least `promote_threshold`
+- `kepos backlog list --status ready` shows a smell seen at least `promote_threshold`
   times (default `2`).
 - The same review correction, revert, fixup, or gate failure happens a second time.
 - An `AGENTS.md`, `CLAUDE.md`, or `SKILL.md` line warns about something a tool could
   detect.
 
 Smells you notice while working another ticket are out of scope: do not fix them
-mid-PR. Record one sighting and keep going; the queue is shared by every worktree of
-the repository and never touches the Git tree:
+mid-PR. Record one sighting in the backlog and keep going; it is shared by every
+worktree of the repository and never touches the Git tree:
 
 ```bash
-kepos queue add "JSON envelope assembled by hand in each subcommand" \
+kepos backlog add "JSON envelope assembled by hand in each subcommand" \
   --kind duplicate-helper --at src/app/cli.py:63
 ```
 
@@ -39,7 +39,7 @@ Never settle for a lower rung because it is quicker to write.
    fields instead of optional-plus-check, database `CHECK`/`UNIQUE`/foreign-key
    constraints, one constructor, one public module in front of private ones.
 2. **Deterministic check.** If the bad state stays representable but is statically
-   detectable, enforce it in the gate: a `kepos check` ceiling or a tightened
+   detectable, enforce it in the gate: a `kepos gate` ceiling or a tightened
    `kepos ratchet` baseline, stricter compiler or type-checker settings, a linter or
    AST rule. Its failure message names the exact replacement ("use `emit_json()` from
    `app.output`"), not only the violated rule.
@@ -52,7 +52,7 @@ Never settle for a lower rung because it is quicker to write.
 
 ## Procedure
 
-1. **Reproduce.** Find the real instance: the queue evidence (`kepos queue list
+1. **Reproduce.** Find the real instance: the backlog evidence (`kepos backlog list
    --json`), the failing diff, the reverted commit. Name the general class of mistake,
    not just this instance.
 2. **Pick the highest rung** that covers the whole class, and note in the PR why each
@@ -67,9 +67,9 @@ Never settle for a lower rung because it is quicker to write.
 6. **Subtract the prose in the same commit.** When the enforcement supersedes an
    `AGENTS.md`, `CLAUDE.md`, `SKILL.md`, or README rule, delete that rule. Do not
    leave a pointer, a "now enforced by" note, or a softened restatement.
-7. **Close the loop in the queue.** `kepos queue promote ID --ref '#N'` once the work
-   is tracked; `kepos queue resolve ID --ref '#PR'` once it lands, or
-   `kepos queue resolve ID --dismiss --note "why"` when it is not worth enforcing.
+7. **Close the loop in the backlog.** `kepos backlog promote ID --ref '#N'` once the
+   work is tracked; `kepos backlog resolve ID --ref '#PR'` once it lands, or
+   `kepos backlog resolve ID --dismiss --note "why"` when it is not worth enforcing.
    A resolved smell that recurs reopens automatically: treat that as proof the rung
    chosen was too low.
 
@@ -90,4 +90,4 @@ Never settle for a lower rung because it is quicker to write.
 - The enforcement fails on the original mistake and passes on the fix.
 - It runs in the repository gate on every change.
 - The diff deletes every superseded prose rule (expect `-` lines in `AGENTS.md`).
-- The queue smell is promoted or resolved with a reference.
+- The backlog smell is promoted or resolved with a reference.

@@ -17,11 +17,11 @@ from kepos import __version__ as expected  # the version under test, read from t
 wheel = Path("dist") / f"kepos-{expected}-py3-none-any.whl"
 sdist = Path("dist") / f"kepos-{expected}.tar.gz"
 MODULES = (
-    "__init__.py", "__main__.py", "check.py", "cli.py", "config.py", "measure.py", "models.py", "pyast.py",
-    "queue.py", "queue_cli.py", "ratchet.py", "scan.py", "store.py", "suppressions.py", "tomlwrite.py", "tree.py",
+    "__init__.py", "__main__.py", "backlog.py", "backlog_cli.py", "cli.py", "config.py", "gate.py", "measure.py",
+    "models.py", "pyast.py", "ratchet.py", "retro.py", "store.py", "suppressions.py", "tomlwrite.py", "tree.py",
     *(f"friction/{name}.py" for name in (
-        "__init__", "antigravity", "claude", "clock", "codex", "codexresults", "commands", "diffmarks",
-        "enqueue", "findings", "gatelog", "gatesignatures", "githistory", "gitio", "ledger", "redact", "signals",
+        "__init__", "antigravity", "backlog", "claude", "clock", "codex", "codexresults", "commands", "diffmarks",
+        "findings", "gatelog", "gatesignatures", "githistory", "gitio", "ledger", "redact", "signals",
         "state", "transcripts", "workspace",
     )),
 )
@@ -52,7 +52,7 @@ with tarfile.open(sdist) as archive:
     for required in (
         "README.md", "LICENSE", "CHANGELOG.md", "AGENTS.md", "gardenia.toml", "kepos.toml", "pyproject.toml",
         "scripts/check", "scripts/verify-wheel.py", "tests/conftest.py", "src/kepos/__init__.py",
-        "skills/harden/SKILL.md", "skills/prune/SKILL.md", "AGENTS.snippet.md", "scripts/check-plugins.py",
+        "skills/harden/SKILL.md", "skills/refine/SKILL.md", "AGENTS.snippet.md", "scripts/check-plugins.py",
         "plugin.json", "gemini-extension.json", ".agents/plugins/marketplace.json", ".codex-plugin/plugin.json",
         ".antigravity-plugin/plugin.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
         ".readthedocs.yaml", "docs/conf.py", "docs/index.md", "docs/quickstart.md", "docs/skills.md",
@@ -90,37 +90,38 @@ with tempfile.TemporaryDirectory(prefix="kepos-wheel-") as tmpdir:
     (workspace / "src").mkdir(parents=True)
     (workspace / "kepos.toml").write_text("[files]\nmax_lines = 2\n", encoding="utf-8")
     (workspace / "src" / "big.py").write_text("a = 1\nb = 2\nc = 3\n", encoding="utf-8")
-    failing = subprocess.run([str(kepos_bin), "check", "--json"], cwd=workspace, env=env,
+    failing = subprocess.run([str(kepos_bin), "gate", "--json"], cwd=workspace, env=env,
                              capture_output=True, text=True, check=False)
     assert failing.returncode == 1, failing.stderr
     payload = json.loads(failing.stdout)
-    assert payload["format"] == "kepos-check-v1" and payload["violations"][0]["rule"] == "file-lines"
+    assert payload["format"] == "kepos-gate-v1" and payload["violations"][0]["rule"] == "file-lines"
     subprocess.run([str(venv_python), "-m", "kepos", "ratchet", "--init"], cwd=workspace, env=env,
                    check=True, capture_output=True)
-    subprocess.run([str(kepos_bin), "check"], cwd=workspace, env=env, check=True, capture_output=True)
+    subprocess.run([str(kepos_bin), "gate"], cwd=workspace, env=env, check=True, capture_output=True)
 
     state = root / "state"
     for _ in range(2):
-        queued = subprocess.run([str(kepos_bin), "queue", "add", "duplicated helper", "--state-dir", str(state),
-                                 "--at", "src/big.py:2", "--json"], cwd=workspace, env=env,
-                                capture_output=True, text=True, check=True)
-    item = json.loads(queued.stdout)["item"]
+        recorded = subprocess.run([str(kepos_bin), "backlog", "add", "duplicated helper", "--state-dir", str(state),
+                                   "--at", "src/big.py:2", "--json"], cwd=workspace, env=env,
+                                  capture_output=True, text=True, check=True)
+    item = json.loads(recorded.stdout)["item"]
     assert item["status"] == "ready" and item["count"] == 2, item
     assert item["evidence"] == [{"path": "src/big.py", "line": 2}], item
 
-    # The installed scanner works outside Git with an explicit state directory and an isolated HOME.
+    # The installed retro command works outside Git with an explicit state directory and an isolated HOME.
     (root / "gate.log").write_text("FAILED tests/test_a.py::test_x - boom\n", encoding="utf-8")
-    scan_args = [str(kepos_bin), "scan", "--json", "--state-dir", str(root / "scan-state"),
-                 "--gate-log", str(root / "gate.log"), "--no-transcripts"]
-    scanned = json.loads(subprocess.check_output(scan_args, cwd=workspace, env={**env, "HOME": str(root)}))
-    assert scanned["format"] == "kepos-scan-v1" and scanned["processed"]["gate_logs"]["lines"] == 1, scanned
+    retro_args = [str(kepos_bin), "retro", "--json", "--state-dir", str(root / "retro-state"),
+                  "--gate-log", str(root / "gate.log"), "--no-transcripts"]
+    retro = json.loads(subprocess.check_output(retro_args, cwd=workspace, env={**env, "HOME": str(root)}))
+    assert retro["format"] == "kepos-retro-v1" and retro["processed"]["gate_logs"]["lines"] == 1, retro
 
-    # `scan --enqueue` hands findings to the queue that `queue list` reads from the same state directory.
-    enqueued = json.loads(subprocess.check_output([*scan_args, "--enqueue", "--min-count", "1"], cwd=workspace,
-                                                  env={**env, "HOME": str(root)}))["enqueued"]
-    assert enqueued["sightings"] == 1 and enqueued["created"] == 1, enqueued
+    # `retro --backlog` hands findings to the backlog that `backlog list` reads from the same state directory.
+    sent = json.loads(subprocess.check_output([*retro_args, "--backlog", "--min-count", "1"], cwd=workspace,
+                                              env={**env, "HOME": str(root)}))["backlog"]
+    assert sent["sightings"] == 1 and sent["created"] == 1, sent
     listed = json.loads(subprocess.check_output(
-        [str(kepos_bin), "queue", "list", "--json", "--state-dir", str(root / "scan-state")], cwd=workspace, env=env))
+        [str(kepos_bin), "backlog", "list", "--json", "--state-dir", str(root / "retro-state")], cwd=workspace,
+        env=env))
     assert [(smell["kind"], smell["count"]) for smell in listed["items"]] == [("gate-failure", 1)], listed
 
 print(f"Verified kepos {expected} sdist and clean installed wheel")

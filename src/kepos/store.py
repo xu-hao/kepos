@@ -1,6 +1,6 @@
 """Resolve the machine-local kepos state store under ``<git-common-dir>/kepos/``.
 
-Only stateful subcommands use this; ``kepos check`` never consults Git.
+Only stateful subcommands use this; ``kepos gate`` never consults Git.
 """
 
 from __future__ import annotations

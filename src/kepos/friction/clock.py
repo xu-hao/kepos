@@ -1,4 +1,4 @@
-"""UTC timestamp parsing and formatting shared by every scan source."""
+"""UTC timestamp parsing and formatting shared by every retro source."""
 
 from __future__ import annotations
 

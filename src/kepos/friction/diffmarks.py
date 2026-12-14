@@ -1,7 +1,7 @@
 """Net inline suppressions introduced by each commit.
 
 Zero-context patches only nominate files. Each nominated file is then counted before and
-after with the same counter as ``kepos check``, so string literals (including multi-line
+after with the same counter as ``kepos gate``, so string literals (including multi-line
 ones) never count in Python and both commands agree on what a suppression is.
 """
 

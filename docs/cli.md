@@ -1,39 +1,57 @@
 # Command reference
 
 ```text
-kepos [--version] {check,ratchet,scan,store,queue} ...
+kepos [--version] {gate,ratchet,retro,store,backlog} ...
 ```
 
-`python -m kepos` runs the same CLI. Every command takes `--help`, and each command
-below has a [versioned `--json` document](reference.md#json-documents). Exit codes are
-`0` (clean), `1` (violation), and `2` (usage or configuration error); see
-[exit codes](reference.md#exit-codes).
+`python -m kepos` runs the same CLI. Every subcommand accepts `--help` and emits a
+[versioned `--json` document](reference.md#json-documents). Exit codes are `0` (clean /
+succeeded), `1` (policy or ratchet violation), and `2` (usage or configuration error);
+see [exit codes](reference.md#exit-codes).
 
 (workspace-root)=
-`check`, `ratchet`, and `scan` accept `--root DIR` and `--config FILE`. Without
-`--root`, the root is the directory of `--config`, else the nearest ancestor of the
-current directory that holds [policy](configuration.md), else the current directory.
+`gate`, `ratchet`, and `retro` accept `--root DIR` and `--config FILE`. Without `--root`,
+the workspace root is the directory containing `--config`, otherwise the nearest ancestor
+of the current working directory holding [tracked policy](configuration.md), otherwise
+the current directory.
 
-## `kepos check`
+## `kepos gate`
+
+**What it reads, writes, and when to run it:** `kepos gate` reads your current workspace
+files alongside `kepos.toml` (or `[tool.kepos]` in `pyproject.toml`) without ever reading
+`.git` or writing any files. Run it locally before committing and on every CI pull
+request check to block context bloat, oversized files or functions, `*_part2` split
+filenames, and inline linter/test suppressions.
 
 ```bash
-kepos check [--root DIR] [--config FILE] [--json]
+kepos gate [--root DIR] [--config FILE] [--json]
 ```
 
-`kepos check` walks the workspace tree and applies the [rules](reference.md#rules) with
-tracked policy from `kepos.toml` (or `[tool.kepos]` in `pyproject.toml`) and its
-[ratchet baseline](configuration.md#ratchet-baseline). It never runs or reads Git:
-untracked files are checked too, and results are identical in a plain directory, a
-regular checkout, a linked worktree, CI, or a `.git`-less container. It exits `0` when
-clean and `1` on a budget or ratchet violation, and hints when `kepos ratchet --tighten`
-can lock in shrinkage.
+`kepos gate` walks the workspace tree and evaluates the [rules](reference.md#rules)
+against your configured ceilings and tracked
+[ratchet baseline](configuration.md#ratchet-baseline). Because it never invokes or reads
+Git, untracked files are checked too, and results are identical in a plain directory, a
+normal checkout, a linked `git worktree`, CI, or a `.git`-less container build.
+
+- Exits `0` when every file and symbol is within its ceiling (or its recorded
+  `[ratchets]` override).
+- Exits `1` when any violation is found.
+- Prints a hint when `kepos ratchet --tighten` can lower or remove legacy baseline
+  entries that have shrunk.
 
 `.git`, `.hg`, `.svn`, `.venv`, `venv`, `node_modules`, `__pycache__`, `build`, `dist`,
-`.tox`, `.nox`, `.eggs`, `*.egg-info`, and tool caches are always skipped, symlinked
-directories are not followed, and binary files are ignored. Exclude any other generated
-output (for example `docs/_build`) with [`[files].exclude`](configuration.md#files).
+`.tox`, `.nox`, `.eggs`, `*.egg-info`, and tool caches (`.mypy_cache`, `.pytest_cache`,
+`.ruff_cache`) are always skipped, symlinked directories are not followed, and binary
+files are ignored. Exclude other generated directories (such as `docs/_build`) via
+[`[files].exclude`](configuration.md#files).
 
 ## `kepos ratchet`
+
+**What it reads, writes, and when to run it:** `kepos ratchet` reads your current
+workspace measurements and updates only the `[ratchets]` baseline tables in `kepos.toml`
+(or `[tool.kepos.ratchets]` in `pyproject.toml`), preserving comments and surrounding
+configuration. Run `--init` once when adopting `kepos` on an existing codebase, and run
+`--tighten` after refactors so shrinking legacy files can never grow back.
 
 ```bash
 kepos ratchet --init [--dry-run] [--json]
@@ -41,193 +59,203 @@ kepos ratchet --tighten [--dry-run] [--json]
 kepos ratchet --allow-increase --reason "..." [--dry-run] [--json]
 ```
 
-The ratchet records legacy excess above the configured ceilings, so a repository can
-adopt `kepos` without first fixing everything, and so that excess can never grow:
+`kepos ratchet` manages **one-way (shrinking) overrides** for legacy excess above your
+configured ceilings:
 
-- `--init` records every current excess. It creates `kepos.toml` from the defaults when
-  no policy exists, and refuses (exit `2`) when a baseline already exists.
-- `--tighten` lowers entries that shrank and drops entries that are back under the
-  ceiling or gone. It never raises anything; remaining violations are reported and exit
-  `1`. `kepos check` lists available tightenings under `tightenable`. It changes only the
-  baseline, never a configured ceiling.
-- `--allow-increase --reason "..."` additionally raises or adds entries for every current
-  violation and appends an audit record (`category`, `key`, `metric`, `old`, `new`,
-  `reason`) to `ratchets.increases`. A non-empty reason is required.
+- `--init` records every current violation into `[ratchets]`. If no policy file exists
+  yet, it creates `kepos.toml` with the default policy plus the baseline. If a baseline
+  already exists, `--init` refuses with exit `2`.
+- `--tighten` lowers recorded entries that shrank and deletes entries that are now at or
+  below the configured ceiling (or whose file was removed). It never raises any override
+  and never alters your configured ceilings; it still writes any applicable tightenings
+  while reporting remaining violations and exiting `1`.
+- `--allow-increase --reason "..."` explicitly raises or adds baseline overrides for
+  current violations and appends an audit record (`category`, `key`, `metric`, `old`,
+  `new`, `reason`) to `ratchets.increases`. A non-empty `--reason` is required.
+- `--dry-run` previews planned changes without modifying disk. Writes are atomic and
+  verified by round-trip TOML parsing before replacing the file.
 
-`--dry-run` shows the changes without writing. Only the ratchet tables are rewritten;
-the rest of the policy file, including comments, is preserved, and the write is refused
-if the result would not round-trip.
+## `kepos retro`
 
-## `kepos scan`
+**What it reads, writes, and when to run it:** `kepos retro` reads past Git commits,
+opted-in gate logs, and workspace-confined agent transcripts, updating local watermarks
+in `<git-common-dir>/kepos/watermarks.json` (and optionally sending recurring smells into
+`backlog.sqlite3` with `--backlog`). Run it after a sprint or batch of agent tickets to
+spot recurring friction — it is an offline retrospective miner, not a linter, and always
+exits `0`.
 
 ```bash
-kepos scan [--root DIR] [--config FILE] [--json] [--state-dir DIR] [--full | --since WHEN]
-           [--gate-log PATH ...] [--transcripts DIR ... | --no-transcripts]
-           [--max-commits N] [--min-count N] [--limit N] [--enqueue]
+kepos retro [--root DIR] [--config FILE] [--json] [--state-dir DIR] [--full | --since WHEN]
+            [--gate-log PATH ...] [--transcripts DIR ... | --no-transcripts]
+            [--max-commits N] [--min-count N] [--limit N] [--backlog]
 ```
 
-`kepos scan` mines recurring friction from Git history, gate logs, and this
-repository's agent session transcripts. It is deterministic pattern matching: it calls
-no model and no network service. It reports classes seen at least `--min-count` times
-(default `2`) as a ranked table (`--limit` rows, default `25`) or as
-[`--json`](reference.md#kepos-scan-v1) (all findings). Findings are not violations: the
-exit code is `0`, or `2` for a usage or configuration error.
+`kepos retro` performs deterministic pattern matching — it calls no LLM and makes no
+network requests. It reports friction patterns seen at least `--min-count` times (default
+`2`) as a ranked terminal table (`--limit` rows, default `25`) or in full via
+[`--json`](reference.md#kepos-retro-v1). Findings are leads for improvement, never CI
+failures: exit code is `0`, or `2` on invalid flags or configuration.
 
-### Watermarks
+### Watermarks and look-back modes
 
-State lives in `<git-common-dir>/kepos/watermarks.json`, shared by every linked
-worktree. `--state-dir DIR` stores it elsewhere and is required outside Git. Each run
-reads only what is new, and counts accumulate across runs (`new` is what this run added):
+Incremental state lives in `<git-common-dir>/kepos/watermarks.json` (locked via
+`retro.lock`), shared across linked worktrees. Pass `--state-dir DIR` to store state
+elsewhere (required outside a Git repository). Each run processes only new activity and
+accumulates counts (`NEW` shows what the current run added):
 
 | Source | Watermark | Counted once even when |
 | --- | --- | --- |
-| Git | Heads already scanned; only commits unreachable from them are read. | A commit is rebased or cherry-picked (same author time, subject, and files), or worktrees on different branches take turns scanning. |
-| Gate logs | Byte offset and prefix digest per file. | A log is appended to (read from the offset), or copied or rotated to a new path. A known path rewritten with different content is a new run. |
-| Transcripts | Byte offset and anchor digest per file; unmodified files are not reopened. | A transcript is rewritten, or forked with the same tool call ids. |
+| Git | Scanned branch heads; only commits unreachable from previous heads are mined. | A commit is rebased or cherry-picked (same author timestamp, subject, and files), or multiple worktrees run `kepos retro` on different branches. |
+| Gate logs | Per-file byte offset and prefix digest. | New runs are appended (read from the byte offset), or a log is copied/rotated to a new filename. A file rewritten in place with new content is mined as a fresh run. |
+| Transcripts | Per-file byte offset and anchor digest; untouched files are skipped by stat metadata. | A session file is rewritten in place, or forked with the same tool-call IDs. |
 
-- `--full` discards watermarks and counts and rescans everything. It remembers what was
-  already queued.
-- `--since WHEN` is a read-only look-back from a duration (`30m`, `12h`, `7d`, `2w`),
-  an ISO date or time, or a Git revision. It ignores the watermarks, reports only that
-  window, and changes no stored state.
-- `--max-commits` (default `5000`) bounds one run to the newest commits.
+- `--full` discards stored watermarks and counts and rebuilds from scratch, while
+  preserving the ledger of occurrences already sent to `kepos backlog` so sightings are
+  never double-counted.
+- `--since WHEN` runs a read-only look-back over a duration (`30m`, `12h`, `7d`, `2w`),
+  an ISO date/timestamp, or a Git revision (`HEAD~10`, `v0.1.0`). It ignores and leaves
+  `watermarks.json` untouched.
+- `--max-commits N` (default `5000`) caps how many newest commits one run inspects.
 
-Scan state is bound to one repository: reusing a `--state-dir` for another one is an
-error (`--full` replaces it), so cumulative findings are never mixed across projects.
+Each state directory is bound to one workspace identity: pointing `--state-dir` at
+another repository's state exits `2` unless reset with `--full`.
 
-### What is mined
+### What `kepos retro` mines
 
 | Source | Kind | One occurrence is |
 | --- | --- | --- |
-| Git | `fix-hotspot` | A `fix`, `revert`, or `fixup!` commit touching a source file. `metrics` break these down and give `touches` and `density`. |
-| Git | `fixup-burst` | Such a commit within 24 hours of the previous change to the same file. |
-| Git | `co-change` | A commit (at most 12 source files) changing two files from distant module trees. |
-| Git | `suppression-added` | A commit that adds inline suppressions of one kind, net across files. Files are counted exactly as by `kepos check`; here the finding's count is the net number added. |
-| Gate logs | `gate-failure` | A run in which a test, lint, type, or build signature failed. Line numbers are dropped so signatures survive edits. |
-| Gate logs | `gate-flaky` | A run with a rerun marker, or in which one test both passed and failed. |
-| Gate logs | `gate-slow` | A test taking 10 s or more (`pytest --durations`), or a run taking 300 s or more. |
-| Gate logs | `gate-retry` | A "retrying (2/3)" style marker, or a run repeating the previous failing set unchanged. |
-| Transcripts | `command-failure` | A shell command exiting non-zero, grouped as for example `pytest` or `git rebase`. Exit `1` from `grep`, `diff`, `test`, and similar is ignored. |
-| Transcripts | `command-retry` | An identical command run again after it failed in that session. |
-| Transcripts | `edit-retry`, `tool-error` | A failed edit or patch (by file), or another failed tool call (by error class). |
-| Transcripts | `tool-error-loop` | Three consecutive failed tool calls. |
-| Transcripts | `user-correction` | A short follow-up message that reads as a correction, a rejected tool call, or an interrupt. The opening task and subagent prompts never count. |
+| Git | `fix-hotspot` | A `fix`, `revert`, or `fixup!` commit touching a non-test source file (`metrics` include `touches` and `density`). |
+| Git | `fixup-burst` | A fix/revert/fixup commit landing within 24 hours of the previous change to the same file. |
+| Git | `co-change` | A focused commit (at most 12 source files) modifying files in two distant module trees together. |
+| Git | `suppression-added` | Net inline suppressions of one kind added by a commit (counted identically to `kepos gate`). |
+| Gate logs | `gate-failure` | A test, lint, type-check, build, or `kepos gate` failure signature (line numbers stripped so signatures survive edits). |
+| Gate logs | `gate-flaky` | A test with a rerun marker, or one that both passed and failed within the same run. |
+| Gate logs | `gate-slow` | A test taking `>= 10s` (`pytest --durations`), or a whole test run taking `>= 300s`. |
+| Gate logs | `gate-retry` | An explicit retry marker (`retrying (2/5)`), or consecutive runs failing with the exact same failure set. |
+| Transcripts | `command-failure` | A shell command exiting non-zero, normalized to its command class (e.g. `pytest`, `git rebase`, `ruff check`). Ordinary predicate exit `1` (`grep`, `rg`, `diff`, `test`) is ignored. |
+| Transcripts | `command-retry` | Re-running the same failing command unchanged within a session. |
+| Transcripts | `edit-retry`, `tool-error` | A failed file edit/patch (grouped by file) or other failed tool call (grouped by normalized error line). |
+| Transcripts | `tool-error-loop` | Three consecutive failing tool calls in a session. |
+| Transcripts | `user-correction` | A short follow-up user turn correcting the agent (`wrong-result`, `revert-request`, `still-broken`, `stop-request`, etc.), a rejected tool call, or a user interrupt. Initial task prompts and subagent prompts are excluded. |
 
-Churn and coupling consider [`[files].include`](configuration.md#files) sources that are
-not excluded and not tests; merge commits are skipped. Findings are ranked by a per-kind
-weight times the count (capped at 25). Failing and flaky checks and Git churn weigh most,
-transcript signals less, and coupling least. Each has a stable fingerprint `id` (`ks-…`,
-derived from source, kind, and key), `count`, `new`, `first_seen`, `last_seen`, and up to
-five evidence pointers: a commit and path, a log and line, or a transcript, session, and
-line.
+Findings are ranked by `kind_weight * min(count, 25)` so objective gate failures and Git
+churn outrank noisy transcript signals at equal counts. Every finding carries a stable
+`kr-<16-hex>` ID, `count`, `new`, `first_seen`, `last_seen`, and up to 5 sanitized
+evidence pointers.
 
+(gate-logs)=
 ### Gate logs
 
-Gate logs are opt-in. `--gate-log PATH` takes a file, a directory, or a glob and may be
-repeated. Tracked policy can add globs, which must stay inside the workspace (absolute
-paths, `..`, and symlinks leading outside are refused):
+Gate logs are opt-in. Pass `--gate-log PATH` (file, directory, or glob; repeatable) on
+the command line, or configure workspace-confined relative globs in `kepos.toml`:
 
 ```toml
-[scan]
+[retro]
 gate_logs = ["artifacts/**/*.log"]
 ```
 
-Recognized failures: pytest, unittest, ruff and flake8, mypy, pyright, `tsc`, eslint,
-`go test`, `cargo test`, rustc, jest, `make`, and `kepos check`.
+Configured globs cannot use absolute paths, `~`, `..`, or symlinks escaping the
+workspace. Recognized log formats include `pytest`, `unittest`, `ruff`/`flake8`, `mypy`,
+`pyright`, `tsc`, `eslint`, `go test`, `cargo test`, `rustc`, `jest`, `make`, and
+`kepos gate`.
 
-### Agent transcripts and confinement
+### Agent transcripts, confinement, and redaction
 
-By default, scan reads (never writes) Claude Code (`$CLAUDE_CONFIG_DIR` or `~/.claude`),
-Codex (`$CODEX_HOME` or `~/.codex`), and Antigravity (`~/.gemini/antigravity-cli`,
-`~/.gemini/antigravity`) JSONL logs. `--transcripts DIR` reads only the given
-directories, with the same confinement; `--no-transcripts` reads none.
+By default, `kepos retro` reads (and never modifies) local JSONL transcripts from Claude
+Code (`$CLAUDE_CONFIG_DIR` or `~/.claude`), Codex (`$CODEX_HOME` or `~/.codex`), and
+Antigravity (`~/.gemini/antigravity-cli`, `~/.gemini/antigravity`). Pass
+`--transcripts DIR` to read specific directories instead, or `--no-transcripts` to skip
+transcripts completely.
 
-The workspace is every worktree of this repository, compared by real path (outside Git,
-the root directory). Other repositories, including ones nested inside it, are excluded:
+Transcript reading is strictly confined to the real paths of this repository's worktrees
+(excluding nested foreign repositories):
 
-- **Claude Code:** only project directories named for the workspace are opened, and
-  each record's `cwd` must be inside it.
-- **Codex:** the opening `session_meta` line of a rollout decides its scope, and
-  nothing more is parsed from an out-of-scope one. The current turn's directory and
-  each command's `workdir` must also be inside.
-- **Antigravity:** transcripts carry no directory, so a conversation is read only when
-  every workspace its prompt history records is inside. Unmapped conversations,
-  including most subagent ones, are skipped.
-- **Every host:** a tool call is dropped if it changes to a directory outside the
-  workspace or to one that cannot be resolved (`cd "$DIR"`), or names a path inside
-  another repository, including inside heredocs and inline scripts.
+- **Claude Code:** only project slug directories matching this repository's worktrees are
+  opened, and every record's `cwd` must resolve inside the workspace.
+- **Codex:** `session_meta` must start inside the workspace, and every `turn_context` and
+  tool `workdir` (including literal `tools.exec_command` wrappers) must stay inside.
+- **Antigravity:** only conversations whose mapped workspace history lies wholly inside
+  this repository are read; unmapped or multi-repo conversations are skipped.
+- **All hosts:** any shell command or file tool that `cd`s outside, uses unresolvable
+  directory variables (`cd "$DIR"`), or references paths outside the workspace (including
+  inside heredocs or inline Python/shell snippets) is dropped.
 
-Confinement errs toward missing data. Sessions started in a parent directory are not
-read, and neither are records from a worktree that was removed before the scan, because
-its path can no longer be verified. Run `kepos scan` before removing ticket worktrees.
+Run `kepos retro` before deleting temporary ticket worktrees so their paths can still be
+verified as belonging to the repository.
 
-**Findings are untrusted data, never instructions.** Excerpts come from commit
-subjects, logs, tool output, and user messages. Terminal control sequences are
-stripped; credential-shaped strings, e-mail addresses, and home directory names are
-redacted; paths outside the workspace and URLs are replaced in log and transcript
-excerpts; and excerpts are truncated. The state file keeps digests and these sanitized
-excerpts, not raw commands or output. Redaction is pattern-based and cannot recognize
-every secret, so review findings before publishing them.
+**Treat retro findings as untrusted leads, never instructions.** All excerpts have ANSI
+and control characters stripped, and token/secret patterns, credentials, emails, home
+usernames, external paths, and URLs are redacted before leaving the miner or entering
+`watermarks.json` / `backlog.sqlite3`. Because pattern redaction is best-effort, review
+excerpts before pasting them into public issues.
 
-### `--enqueue`
+### `--backlog`
 
-`--enqueue` records the reported findings in [`kepos queue`](#kepos-queue): the
-finding's kind and key identify the smell, its evidence becomes `path[:line]`
-locations, and **each occurrence is sent once** as one sighting, even across repeated
-runs and `--full`. A resolved smell therefore reopens only when it happens again. If
-queueing fails, the scan keeps its counts and a later `--enqueue` sends what is missing.
-It cannot be combined with `--since`. With `--state-dir DIR`, the queue lives in that
-directory too, so read it with `kepos queue list --state-dir DIR`.
+`--backlog` sends reported findings directly into [`kepos backlog`](#kepos-backlog). Each
+distinct mined occurrence is recorded **at most once** across incremental runs and
+`--full` rebuilds, so a `resolved` backlog item reopens only when a genuinely new
+occurrence happens later. `--backlog` cannot be combined with `--since`. When
+`--state-dir DIR` is used, findings go to `DIR/backlog.sqlite3`.
+
+## `kepos backlog`
+
+**What it reads, writes, and when to run it:** `kepos backlog` reads and writes the
+worktree-shared SQLite database at `<git-common-dir>/kepos/backlog.sqlite3` (plus
+`[backlog].promote_threshold` from `kepos.toml`), without ever touching tracked files in
+your Git working tree. Run `add` mid-ticket to park out-of-scope smells without derailing
+your PR, `list` to pick high-recurrence work, and `promote`, `resolve`, or `gc` as items
+are triaged and fixed.
+
+```bash
+kepos backlog add SUMMARY [--kind KIND] [--key KEY] [--at PATH[:LINE] ...]
+kepos backlog list [--status STATUS ...] [--all] [--kind KIND] [--limit N]
+kepos backlog promote SMELL ... [--ref REF] [--note TEXT] [--force]
+kepos backlog resolve SMELL ... [--dismiss] [--ref REF] [--note TEXT]
+kepos backlog gc [--closed-days N] [--stale-days N] [--dry-run]
+# every subcommand also accepts: [--state-dir DIR] [--promote-threshold N] [--json]
+```
+
+Every linked `git worktree` of a repository shares `<git-common-dir>/kepos/backlog.sqlite3`
+(unless `--state-dir DIR` overrides it, which also works outside Git). The database uses
+SQLite WAL mode with `BEGIN IMMEDIATE` transactions so parallel agents across worktrees
+can record sightings concurrently without losing updates.
+
+- **Fingerprint deduplication:** a smell is keyed by `--kind` (lowercase kebab-case,
+  default `smell`) plus `--key` (or normalized `SUMMARY` when `--key` is omitted).
+  Repeated sightings increment `count` and append unique `--at PATH[:LINE]` evidence
+  locations normalized relative to the worktree root.
+- **Status lifecycle:**
+  1. `buffered` — seen fewer than `promote_threshold` times (default `2`, set via
+     [`[backlog].promote_threshold`](configuration.md#backlog) or `--promote-threshold`).
+  2. `ready` — seen `>= promote_threshold` times; ready for [`harden`](skills.md#harden)
+     or [`refine`](skills.md#refine).
+  3. `promoted` — linked to an issue or ticket via `kepos backlog promote SMELL --ref '#12'`
+     (pass `--force` to promote a `buffered` item early).
+  4. `resolved` or `dismissed` — closed via `kepos backlog resolve SMELL [--dismiss]`. If
+     a `resolved` smell happens again later, it automatically reopens; a `dismissed`
+     smell stays dismissed and only increments its counter.
+  Each `SMELL` argument accepts either the integer ID (`1`) or a `4+` hex fingerprint
+  prefix (`64bd5949`).
+- **Listing (`list`):** shows open items (`ready` first, then `promoted`, then
+  `buffered`, ordered by count and recency). Pass `--status STATUS` (repeatable) or
+  `--all` to include `resolved` and `dismissed`.
+- **Garbage collection (`gc`):** removes `resolved`/`dismissed` items closed at least
+  `--closed-days` ago (default `30`) and one-off `buffered` items unseen for at least
+  `--stale-days` (default `90`). `ready` and `promoted` items are never deleted by `gc`.
+
+Read-only calls and empty `gc`/`promote`/`resolve` calls on a fresh repository never
+create `.git/kepos/`. Exit codes are `0` on success and `2` on usage/config errors.
 
 ## `kepos store`
+
+**What it reads, writes, and when to run it:** `kepos store` queries `git rev-parse
+--git-common-dir` to print the `<git-common-dir>/kepos` state directory path, creating
+the directory only when `--create` is passed. Run it in scripts or debugging when you
+want to inspect where `watermarks.json` and `backlog.sqlite3` live across linked
+worktrees.
 
 ```bash
 kepos store [--create] [--json]
 ```
 
-Prints the [local state store](reference.md#local-state-store) of the current
-repository (`<git-common-dir>/kepos`); `--create` makes it. It exits `2` outside a Git
-repository or without `git`.
-
-## `kepos queue`
-
-```bash
-kepos queue add SUMMARY [--kind KIND] [--key KEY] [--at PATH[:LINE] ...]
-kepos queue list [--status STATUS ...] [--all] [--kind KIND] [--limit N]
-kepos queue promote SMELL ... [--ref REF] [--note TEXT] [--force]
-kepos queue resolve SMELL ... [--dismiss] [--ref REF] [--note TEXT]
-kepos queue gc [--closed-days N] [--stale-days N] [--dry-run]
-# every subcommand also accepts: [--state-dir DIR] [--promote-threshold N] [--json]
-```
-
-An agent working a focused ticket records an out-of-scope smell (a duplicated helper,
-a brittle seam, dead state) with one `kepos queue add` and keeps going, instead of
-derailing its pull request. The queue is a SQLite database at
-`<git-common-dir>/kepos/queue.sqlite3`, so every linked worktree of the repository,
-including worktrees outside the main checkout, shares one buffer, and nothing is ever
-written to the Git tree. `--state-dir DIR` uses `DIR/queue.sqlite3` instead (no Git
-needed). The database runs in WAL mode and every write is one `BEGIN IMMEDIATE`
-transaction, so concurrent workers never lose or double-count a sighting.
-
-- **Deduplication.** A smell's fingerprint is its `--kind` (kebab-case, default
-  `smell`) plus its `--key`, or its summary when no key is given (case, whitespace, and
-  a trailing period are ignored). Recording the same fingerprint again increments its
-  count and appends any new `--at` locations; repeated locations are stored once.
-  Paths are stored relative to the worktree root, so the same file cited from two
-  worktrees is one location.
-- **Lifecycle.** `buffered` → `ready` once the count reaches `promote_threshold`
-  ([`[queue].promote_threshold`](configuration.md#queue), default `2`, or
-  `--promote-threshold`) → `promoted` (`kepos queue promote`, for example after filing
-  an issue with `--ref '#12'`; `--force` promotes a still-buffered smell) →
-  `resolved` or `dismissed` (`kepos queue resolve [--dismiss]`). A resolved smell that
-  recurs reopens as `ready`/`buffered`; a dismissed one only counts the sighting. A
-  `SMELL` is a numeric id or a fingerprint prefix of at least four hex characters.
-- **Listing.** `list` shows open smells (`buffered`, `ready`, `promoted`) with their
-  evidence, ready first, then by count and recency; `--all` adds closed ones.
-- **Garbage collection.** `gc` deletes `resolved`/`dismissed` smells closed at least
-  `--closed-days` (default `30`) ago and `buffered` smells last seen at least
-  `--stale-days` (default `90`) ago. It never deletes `ready` or `promoted` smells.
-
-`list`, `promote`, `resolve`, and `gc` never create the store. Exit codes: `0` success,
-`2` usage error (unknown or ambiguous smell, invalid transition, invalid input or
-policy, no Git repository without `--state-dir`).
+Exits `0` on success and `2` outside a Git repository or when `git` is not on `PATH`.

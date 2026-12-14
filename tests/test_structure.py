@@ -21,7 +21,7 @@ def _violations(tmp_path, capsys, monkeypatch, files: dict[str, str], policy: st
     write(tmp_path, "kepos.toml", policy)
     for relpath, content in files.items():
         write(tmp_path, relpath, textwrap.dedent(content))
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == (1 if payload["violations"] else 0)
     return [(v["rule"], v["path"], v["symbol"], v["value"]) for v in payload["violations"]]
 
@@ -35,7 +35,7 @@ def test_non_python_files_get_line_and_byte_caps(tmp_path, capsys, monkeypatch) 
 def test_binary_files_are_skipped(tmp_path, capsys, monkeypatch) -> None:
     found = _violations(tmp_path, capsys, monkeypatch, {}, "[files]\nmax_bytes = 4\n")
     write(tmp_path, "blob.py", b"\x00\x01" * 100)
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert found == [] and code == 0 and payload["summary"]["files_scanned"] == 0
 
 
@@ -138,7 +138,7 @@ def test_duplicate_qualnames_keep_the_worst_measurement(tmp_path, capsys, monkey
 def test_unparseable_python_reports_a_note_and_still_caps_size(tmp_path, capsys, monkeypatch) -> None:
     write(tmp_path, "kepos.toml", "[files]\nmax_lines = 1\n")
     write(tmp_path, "broken.py", "def (:\n  pass\n")
-    code, payload = kepos_json(["check"], tmp_path, capsys, monkeypatch)
+    code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 1
     assert [v["rule"] for v in payload["violations"]] == ["file-lines"]
     assert any("broken.py: Python parse error" in note for note in payload["notes"])

@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 
 from conftest import git, init_repo, write
-from kepos.check import run_check
+from kepos.gate import run_gate
 from kepos.friction.githistory import classify_subject, distant, is_test_path
-from scan_fixtures import by_kind, commit, counts, scan
+from retro_fixtures import by_kind, commit, counts, retro
 
 
 @pytest.fixture
@@ -18,7 +18,7 @@ def repo(tmp_path: Path) -> Path:
 
 
 def mine(repo: Path, capsys, monkeypatch, *args: str) -> dict:
-    return scan(repo, capsys, monkeypatch, "--no-transcripts", *args)
+    return retro(repo, capsys, monkeypatch, "--no-transcripts", *args)
 
 
 def day(number: int, hour: int = 0) -> str:
@@ -187,7 +187,7 @@ x = 1  # type: ignore
     assert by_kind(mine(repo, capsys, monkeypatch, "--min-count", "1"), "suppression-added") == {}
 
 
-def test_mined_additions_agree_with_kepos_check(repo, capsys, monkeypatch) -> None:
+def test_mined_additions_agree_with_kepos_gate(repo, capsys, monkeypatch) -> None:
     files = {
         "src/a.py": "import os  # noqa\nHELP = '# noqa'\n# don't worry, noqa\n",
         "src/broken.py": "def (:\n    pass  # type: ignore\n",
@@ -196,7 +196,7 @@ def test_mined_additions_agree_with_kepos_check(repo, capsys, monkeypatch) -> No
     commit(repo, "mixed", files, monkeypatch, day(1))
     mined = by_kind(mine(repo, capsys, monkeypatch, "--min-count", "1"), "suppression-added")
     checked: dict[str, int] = {}
-    for measurement in run_check(repo).scan.measurements:
+    for measurement in run_gate(repo).scan.measurements:
         if measurement.category == "suppressions":
             checked[measurement.metric] = checked.get(measurement.metric, 0) + measurement.value
     assert {kind: item["count"] for kind, item in mined.items()} == checked
