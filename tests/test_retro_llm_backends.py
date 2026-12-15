@@ -440,7 +440,7 @@ def test_openai_compat_handles_http_protocol_exception_and_scrubs_before_truncat
                 break
             with conn:
                 conn.recv(4096)
-                payload = f"MALFORMED_STATUS {'x' * 210}{token} end\r\n\r\n".encode("utf-8")
+                payload = f"MALFORMED_STATUS {'x' * 170}{token} end\r\n\r\n".encode("utf-8")
                 conn.sendall(payload)
 
     raw_thread = threading.Thread(target=serve_raw, daemon=True)
@@ -452,6 +452,7 @@ def test_openai_compat_handles_http_protocol_exception_and_scrubs_before_truncat
         with pytest.raises(LlmRuntimeError) as exc:
             build_backend(bad_spec, env).complete("hello", SCHEMA)
         assert exc.value.reason == "network"
+        assert "<redacted>" in str(exc.value)
         assert token not in str(exc.value) and prefix not in str(exc.value)
 
         bin_dir = tmp_path / "bin"
@@ -463,19 +464,20 @@ def test_openai_compat_handles_http_protocol_exception_and_scrubs_before_truncat
         assert runner.complete("hello", SCHEMA) == VALID_REPLY
         assert [(a.model, a.status) for a in runner.attempts] == [("raw-bad", "failed"), ("backup", "ok")]
         leaked = " ".join(str(a.error or "") for a in runner.attempts) + " " + " ".join(runner.notes)
-        assert token not in leaked and prefix not in leaked
+        assert "<redacted>" in leaked and token not in leaked and prefix not in leaked
     finally:
         stop_event.set()
         listener.close()
         raw_thread.join(timeout=5)
 
     # 2. HTTP 500 echoing the bearer token right across the 240-char truncation boundary.
-    boundary_body = f"{'y' * 222}{token} trailing"
+    boundary_body = f"{'y' * 210}{token} trailing"
     server, thread, base_url = _start_server(lambda _p, _h, _b: (500, boundary_body))
     try:
         spec = BackendSpec("openai-compat", model="b", base_url=base_url, api_key_env="RAW_TOK")
         with pytest.raises(LlmRuntimeError) as exc:
             build_backend(spec, {"RAW_TOK": token}).complete("hello", SCHEMA)
+        assert "<redacted>" in str(exc.value)
         assert token not in str(exc.value) and prefix not in str(exc.value)
     finally:
         _stop_server(server, thread)
