@@ -17,7 +17,7 @@ from kepos.friction import antigravity, claude, codex
 from kepos.friction.clock import iso, normalize
 from kepos.friction.ledger import Observation
 from kepos.friction.redact import safe_text
-from kepos.friction.signals import Position, SessionTracker
+from kepos.friction.signals import Event, Position, SessionTracker
 from kepos.friction.workspace import Workspace
 from kepos.models import KeposError
 
@@ -115,9 +115,11 @@ def _already_examined(path: str, modified: float, watermark: float | None) -> bo
 
 
 class _Scanner:
-    def __init__(self, workspace: Workspace, cursor: dict[str, Any], since: float | None) -> None:
+    def __init__(self, workspace: Workspace, cursor: dict[str, Any], since: float | None,
+                 on_event: Callable[[Event, Position, dict[str, Any]], None] | None = None) -> None:
         self.workspace = workspace
         self.since = since
+        self.on_event = on_event
         self.files: dict[str, Any] = dict(cursor.get("files", {}))
         self.discovered: dict[str, float] = dict(cursor.get("discovered", {}))
         # A newly added worktree can bring older transcripts into scope: look at everything again.
@@ -202,6 +204,8 @@ class _Scanner:
                 at = normalize(record.get("timestamp") or record.get("created_at"))
                 position = Position(host, shown, str(memo.get("session", "")), first + count, at)
                 for event in events:
+                    if self.on_event is not None:
+                        self.on_event(event, position, memo)
                     self.result.observations += tracker.handle(event, position)
             # Nothing past an out-of-scope rollout's opening record is ever parsed.
             if host == codex.HOST and not memo.get("in_scope"):
@@ -231,10 +235,11 @@ def _sources(directories: list[str] | None, environ: dict[str, str],
 
 def mine_transcripts(workspace: Workspace, cursor: dict[str, Any], *, now: float,
                      directories: list[str] | None = None, environ: dict[str, str] | None = None,
-                     since: float | None = None) -> TranscriptResult:
+                     since: float | None = None,
+                     on_event: Callable[[Event, Position, dict[str, Any]], None] | None = None) -> TranscriptResult:
     """Scan default host locations, or only ``directories``; both are confined to ``workspace``."""
 
-    scanner = _Scanner(workspace, cursor, since)
+    scanner = _Scanner(workspace, cursor, since, on_event=on_event)
     for key, paths, host_of in _sources(directories, dict(os.environ if environ is None else environ), workspace):
         watermark = scanner.discovered.get(key)
         for path in paths:

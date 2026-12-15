@@ -39,9 +39,11 @@ never blocks a build or dirties your working tree:
 
 - **`kepos gate`** is a deterministic pass/fail gate (`0` clean, `1` violation, `2`
   usage/config error).
-- **`kepos retro`** is **not** a code linter: it calls no LLM and no network service,
-  mines historical patterns deterministically, and always exits `0` (or `2` on invalid
-  flags/config).
+- **`kepos retro`** is **not** a code linter: by default it calls no LLM and no network
+  service, mines historical patterns deterministically, and exits `0` (or `2` on invalid
+  flags/config). Pass `--llm` to opt into evaluating tracked `[[retro.rules]]` and
+  discovering candidate rules with multi-backend failover (`agy`, `claude`, `codex`,
+  `openai-compat`, `command`).
 - **[`harden`](https://github.com/xu-hao/kepos/blob/main/skills/harden/SKILL.md)** turns
   a recurring mistake or `ready` backlog smell into a type, schema, gate check, or test
   and deletes the `AGENTS.md` prose it replaces.
@@ -86,6 +88,7 @@ kepos ratchet --tighten   # lower or remove baseline overrides after a cleanup
 # Loop 2: Retrospective & Backlog
 kepos retro               # rank recurring friction across commits, gate logs, and transcripts
 kepos retro --backlog     # send recurring findings into the shared worktree backlog
+kepos retro --llm         # opt-in: evaluate [[retro.rules]] + discover candidate rules
 kepos backlog add "duplicated JSON envelope" --kind duplicate-helper --at src/app/cli.py:63
 kepos backlog list        # view open smells, ready-to-fix items first
 ```

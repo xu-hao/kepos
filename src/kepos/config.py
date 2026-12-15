@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+import re
 import tomllib
 from typing import Any
 
@@ -11,6 +12,11 @@ from kepos.models import CATEGORIES, CATEGORY_METRICS, SUPPRESSION_KINDS, Baseli
 
 KEPOS_TOML = "kepos.toml"
 PYPROJECT_TOML = "pyproject.toml"
+RULE_ID_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+RULE_SOURCES = ("git", "gate_logs", "transcripts")
+RULE_WEIGHTS = ("low", "medium", "high")
+RULE_ORIGINS = ("manual", "learned")
+RULE_KEYS = frozenset({"id", "description", "sources", "weight", "origin"})
 
 DEFAULT_SOURCE_PATTERNS = (
     "*.py", "*.pyi", "*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx", "*.go", "*.rs",
@@ -52,10 +58,22 @@ SCHEMA: dict[str, dict[str, tuple[str, Any]]] = {
     },
     "retro": {
         "gate_logs": ("inside_globs", ()),
+        "rules": ("retro_rules", ()),
     },
 }
 
 RATCHETS_SECTION = "ratchets"
+
+
+@dataclass(frozen=True)
+class RetroRule:
+    """One tracked natural-language rule evaluated by ``kepos retro --llm``."""
+
+    id: str
+    description: str
+    sources: tuple[str, ...] = RULE_SOURCES
+    weight: str = "medium"
+    origin: str = "manual"
 
 
 @dataclass
@@ -154,7 +172,54 @@ def _validate_integer(where: str, kind: str, value: Any) -> int | None:
     return value
 
 
+def _validate_rule_sources(where: str, value: Any) -> tuple[str, ...]:
+    if not isinstance(value, list) or not value or not all(isinstance(item, str) for item in value):
+        raise KeposError(f"{where}.sources must be a non-empty array of source names")
+    unknown = sorted(set(value) - set(RULE_SOURCES))
+    if unknown:
+        raise KeposError(f"{where}.sources: unknown sources {unknown}; known: {list(RULE_SOURCES)}")
+    return tuple(dict.fromkeys(value))
+
+
+def _parse_retro_rule(where: str, item: Any) -> RetroRule:
+    if not isinstance(item, dict):
+        raise KeposError(f"{where} must be a table")
+    unknown = sorted(set(item) - RULE_KEYS)
+    if unknown:
+        raise KeposError(f"{where}: unknown keys {unknown}; known: {sorted(RULE_KEYS)}")
+    ident = item.get("id")
+    if not isinstance(ident, str) or not RULE_ID_PATTERN.match(ident):
+        raise KeposError(f"{where}.id must be a lowercase kebab-case slug")
+    description = item.get("description")
+    if not isinstance(description, str) or not description.strip():
+        raise KeposError(f"{where}.description must be a non-empty string")
+    sources = _validate_rule_sources(where, item["sources"]) if "sources" in item else RULE_SOURCES
+    weight = item.get("weight", "medium")
+    if not isinstance(weight, str) or weight not in RULE_WEIGHTS:
+        raise KeposError(f"{where}.weight must be one of {list(RULE_WEIGHTS)}")
+    origin = item.get("origin", "manual")
+    if not isinstance(origin, str) or origin not in RULE_ORIGINS:
+        raise KeposError(f"{where}.origin must be one of {list(RULE_ORIGINS)}")
+    return RetroRule(ident, description.strip(), sources, weight, origin)
+
+
+def _parse_retro_rules(where: str, value: Any) -> tuple[RetroRule, ...]:
+    if not isinstance(value, list):
+        raise KeposError(f"{where} must be an array of tables ([[retro.rules]])")
+    rules: list[RetroRule] = []
+    seen: set[str] = set()
+    for index, item in enumerate(value):
+        rule = _parse_retro_rule(f"{where}[{index}]", item)
+        if rule.id in seen:
+            raise KeposError(f"{where}: duplicate rule id {rule.id!r}")
+        seen.add(rule.id)
+        rules.append(rule)
+    return tuple(rules)
+
+
 def _validate_value(where: str, kind: str, value: Any) -> Any:
+    if kind == "retro_rules":
+        return _parse_retro_rules(where, value)
     if kind in INTEGER_KINDS:
         return _validate_integer(where, kind, value)
     if kind == "bool":

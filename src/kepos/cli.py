@@ -11,8 +11,9 @@ from typing import Any, Sequence
 from kepos import __version__
 from kepos.backlog_cli import add_backlog_parser, cmd_backlog
 from kepos.config import discover_root
-from kepos.friction.findings import table
+from kepos.friction.findings import pointer, table
 from kepos.gate import describe, report_json, run_gate
+from kepos.llm.analyze import ProposedRule, format_proposed_toml
 from kepos.models import (
     BACKLOG_FORMAT, EXIT_USAGE, GATE_FORMAT, RATCHET_FORMAT, RETRO_FORMAT, STORE_FORMAT, KeposError,
 )
@@ -56,6 +57,18 @@ def _add_retro(commands: argparse._SubParsersAction) -> None:
     retro.add_argument("--limit", type=int, default=25, help="Rows in the terminal table (default: 25).")
     retro.add_argument("--backlog", action="store_true",
                        help="Record new occurrences of reported findings in the shared `kepos backlog`.")
+    retro.add_argument("--llm", action="store_true",
+                       help="Opt in to LLM evaluation of [[retro.rules]] and candidate-rule discovery.")
+    retro.add_argument("--rules-only", action="store_true",
+                       help="Evaluate configured [[retro.rules]] only; skip proposing new rules (requires --llm).")
+    retro.add_argument("--llm-dry-run", action="store_true",
+                       help="Print redacted LLM batches and prompts without calling a backend or advancing watermarks.")
+    retro.add_argument("--llm-config", type=Path, default=None, metavar="PATH",
+                       help="Machine-local LLM backend config TOML (overrides KEPOS_LLM_CONFIG and XDG default).")
+    retro.add_argument("--llm-backend", default=None, metavar="NAME",
+                       help="Override LLM backend (agy, claude, codex, openai-compat, command).")
+    retro.add_argument("--llm-model", default=None, metavar="MODEL", help="Override LLM model name.")
+    retro.add_argument("--llm-effort", default=None, metavar="EFFORT", help="Override LLM reasoning effort.")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -153,6 +166,27 @@ def cmd_ratchet(args: argparse.Namespace) -> int:
     return payload["exit_code"]
 
 
+def _print_proposed_rules(proposed: list[ProposedRule]) -> None:
+    if not proposed:
+        return
+    print(f"\nProposed rules ({len(proposed)}) — review and paste into kepos.toml:")
+    for rule in proposed:
+        ev = ", ".join(pointer(item) for item in rule.evidence[:3])
+        if ev:
+            print(f"# evidence: {ev}")
+        print(format_proposed_toml(rule))
+        print()
+
+
+def _print_llm_dry_run(dry_run: dict[str, Any]) -> None:
+    batches = dry_run.get("batches", [])
+    total = len(batches)
+    for batch in batches:
+        print(f"=== LLM dry-run batch {batch['index']}/{total} "
+              f"({batch['bytes']} bytes, {len(batch['evidence'])} evidence item(s)) ===")
+        print(batch["prompt"])
+
+
 def cmd_retro(args: argparse.Namespace) -> int:
     if args.limit < 0:
         raise KeposError("--limit must not be negative")
@@ -160,7 +194,9 @@ def cmd_retro(args: argparse.Namespace) -> int:
         root=_root(args), config_path=args.config, state_dir=args.state_dir, full=args.full, since=args.since,
         gate_logs=args.gate_logs, transcript_dirs=args.transcript_dirs,
         use_transcripts=not args.no_transcripts, max_commits=args.max_commits, min_count=args.min_count,
-        backlog=args.backlog,
+        backlog=args.backlog, llm=args.llm, rules_only=args.rules_only, llm_dry_run=args.llm_dry_run,
+        llm_config=args.llm_config, llm_backend=args.llm_backend, llm_model=args.llm_model,
+        llm_effort=args.llm_effort,
     )
     report = run_retro(options)
     if args.json:
@@ -168,6 +204,9 @@ def cmd_retro(args: argparse.Namespace) -> int:
         return 0
     for line in table(report.findings, args.limit):
         print(line)
+    _print_proposed_rules(report.proposed_rules)
+    if report.llm_dry_run is not None:
+        _print_llm_dry_run(report.llm_dry_run)
     for note in report.notes:
         print(f"note: {note}")
     print(f"kepos retro ({report.mode}): processed {describe_processed(report)}; "
@@ -177,6 +216,8 @@ def cmd_retro(args: argparse.Namespace) -> int:
               "into {database}".format(**report.backlog))
     if report.mode == "since":
         print("watermarks unchanged (--since is a read-only look-back)")
+    elif report.llm_dry_run is not None:
+        print("watermarks unchanged (--llm-dry-run)")
     else:
         print(f"watermarks: {report.state_path}")
     return 0

@@ -45,10 +45,12 @@ Never settle for a lower rung because it is quicker to write.
    `app.output`"), not only the violated rule.
 3. **Behavioral test.** If only runtime behavior reveals it, add a test at the public
    boundary that fails on the real mistake.
-4. **Prose, for judgment only.** Only a rule that needs human judgment and cannot be
-   checked mechanically may stay prose: one concise line in the most local file
-   loaded when it matters (a module docstring or skill before `AGENTS.md`). NEVER add
-   an `AGENTS.md` warning for anything rungs 1–3 can enforce.
+4. **Prose or `[[retro.rules]]`, for judgment only.** Only a rule that needs human
+   judgment and cannot be checked mechanically may stay prose: one concise line in the
+   most local file loaded when it matters (a module docstring or skill before `AGENTS.md`),
+   or a tracked `[[retro.rules]]` entry evaluated by `kepos retro --llm` (promote a
+   `candidate-rule` backlog item here only if rungs 1–3 cannot enforce it). NEVER add an
+   `AGENTS.md` warning or `[[retro.rules]]` entry for anything rungs 1–3 can enforce.
 
 ## Procedure
 
@@ -65,8 +67,8 @@ Never settle for a lower rung because it is quicker to write.
    raise a ceiling, add inline suppressions, or split into `*_part2` modules to pass.
 5. **Wire it into the repository gate** (`scripts/check`, CI) so every change runs it.
 6. **Subtract the prose in the same commit.** When the enforcement supersedes an
-   `AGENTS.md`, `CLAUDE.md`, `SKILL.md`, or README rule, delete that rule. Do not
-   leave a pointer, a "now enforced by" note, or a softened restatement.
+   `AGENTS.md`, `CLAUDE.md`, `SKILL.md`, README rule, or `[[retro.rules]]` entry, delete
+   that rule. Do not leave a pointer, a "now enforced by" note, or a softened restatement.
 7. **Close the loop in the backlog.** `kepos backlog promote ID --ref '#N'` once the
    work is tracked; `kepos backlog resolve ID --ref '#PR'` once it lands, or
    `kepos backlog resolve ID --dismiss --note "why"` when it is not worth enforcing.

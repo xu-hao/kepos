@@ -132,7 +132,7 @@ def default_template() -> str:
     for section, keys in SCHEMA.items():
         lines.extend(["", f"[{section}]"])
         lines.extend(f"{key} = {toml_value(list(default) if isinstance(default, tuple) else default)}"
-                     for key, (_, default) in keys.items())
+                     for key, (kind, default) in keys.items() if kind != "retro_rules")
     return "\n".join(lines) + "\n"
 
 

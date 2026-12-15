@@ -4,6 +4,26 @@ All notable changes to `kepos` are documented in this file.
 
 ## Unreleased
 
+- Opt-in LLM learned-rule evaluation, uncovered-friction rule discovery, and ordered
+  multi-backend failover for `kepos retro --llm` (`#29`):
+  - Added tracked `[[retro.rules]]` (and `[[tool.kepos.retro.rules]]` in `pyproject.toml`)
+    with strict validation (`id`, `description`, `sources`, `weight`, `origin`), preserved
+    verbatim by `kepos ratchet`, while rejecting any backend commands, URLs, or credentials
+    in tracked policy.
+  - Added machine-local backend configuration (`--llm-config`, `KEPOS_LLM_CONFIG`,
+    `$XDG_CONFIG_HOME/kepos/config.toml`, `~/.config/kepos/config.toml`), `[retro.llm]`
+    shorthand and `[[retro.llm.backends]]` failover chains, env/CLI overrides, optional
+    `env_file` / `KEPOS_LLM_ENV_FILE` and sibling `.env` (`~/.config/kepos/.env`) lookup
+    for `api_key_env`, literal secret rejection, and 5 zero-dependency adapters (`agy`,
+    `claude`, `codex`, `openai-compat` via `urllib.request`, and `command` speaking
+    `kepos-llm-request-v1`) confined to empty temporary working directories with
+    sticky-winner failover across quota/auth/missing-CLI/missing-env-file/timeout/5xx/network/invalid-JSON errors.
+  - Added a separate additive `"llm"` cursor section in `watermarks.json`, redacted
+    untrusted-telemetry batching (`E1..En`), mandatory evidence grounding
+    (`dropped_ungrounded`), 1st-occurrence surfacing for `llm-rule` (`kind = "rule:<id>"`,
+    `key = "<id>"`, `origin`), `proposed_rules` (`origin = "learned"`) with ready-to-paste
+    TOML snippets, `--rules-only`, `--llm-dry-run`, additive `kepos-retro-v1` fields, and
+    once-only `--llm --backlog` recording for `rule:<id>` and `candidate-rule`.
 - **Breaking (pre-PyPI Agile terminology clean break):**
   - Renamed CLI subcommands `kepos check` → `kepos gate`, `kepos scan` → `kepos retro`
     (flag `--enqueue` → `--backlog`), and `kepos queue` → `kepos backlog`; kept
