@@ -2,7 +2,7 @@
 
 All notable changes to `kepos` are documented in this file.
 
-## Unreleased
+## 0.3.0 — 2026-12-15
 
 - Opt-in LLM learned-rule evaluation, uncovered-friction rule discovery, and ordered
   multi-backend failover for `kepos retro --llm` (`#29`):
@@ -24,7 +24,7 @@ All notable changes to `kepos` are documented in this file.
     `key = "<id>"`, `origin`), `proposed_rules` (`origin = "learned"`) with ready-to-paste
     TOML snippets, `--rules-only`, `--llm-dry-run`, additive `kepos-retro-v1` fields, and
     once-only `--llm --backlog` recording for `rule:<id>` and `candidate-rule`.
-- **Breaking (pre-PyPI Agile terminology clean break):**
+- **Breaking (Agile terminology clean break):**
   - Renamed CLI subcommands `kepos check` → `kepos gate`, `kepos scan` → `kepos retro`
     (flag `--enqueue` → `--backlog`), and `kepos queue` → `kepos backlog`; kept
     `kepos ratchet` and `kepos store` (`#27`).

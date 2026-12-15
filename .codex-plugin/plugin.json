@@ -1,6 +1,6 @@
 {
   "name": "kepos",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Quality gates, one-way shrinking ratchets, retrospective friction mining, and a shared smell backlog for coding agents, with the harden and refine skills.",
   "author": {
     "name": "kepos contributors"

@@ -6,14 +6,13 @@ This guide walks through installing `kepos`, putting an existing repository behi
 
 ## Install the CLI
 
-`kepos` requires Python 3.11+ and has zero runtime dependencies. Because it is pre-PyPI
-(`0.2.0`), install it from the Git repository:
+`kepos` requires Python 3.11+ and has zero runtime dependencies. Install it from PyPI:
 
 ```bash
-uv tool install git+https://github.com/xu-hao/kepos
-# or: pipx install git+https://github.com/xu-hao/kepos
-# or: pip install git+https://github.com/xu-hao/kepos
-kepos --version            # kepos 0.2.0
+uv tool install kepos
+# or: pipx install kepos
+# or: pip install kepos
+kepos --version            # kepos 0.3.0
 python -m kepos --version  # same CLI when invoked as a module
 ```
 
