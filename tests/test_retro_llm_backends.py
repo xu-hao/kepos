@@ -6,6 +6,7 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import socket
 import stat
 import sys
 import threading
@@ -411,6 +412,71 @@ def test_openai_compat_scrubs_echoed_arbitrary_bearer_token_in_errors_and_failov
         with pytest.raises(KeposError) as kexc:
             all_fail.complete("hello", SCHEMA)
         assert token not in str(kexc.value) and "<redacted>" in str(kexc.value)
+    finally:
+        _stop_server(server, thread)
+
+
+def test_openai_compat_handles_http_protocol_exception_and_scrubs_before_truncation(tmp_path: Path) -> None:
+    token = "arbitrary-bearer-token-998877"
+    prefix = token[:12]
+
+    # 1. Raw TCP socket server emitting a malformed HTTP status line echoing the bearer token
+    #    (triggers http.client.BadStatusLine, which is not an OSError/URLError).
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(5)
+    port = listener.getsockname()[1]
+    stop_event = threading.Event()
+
+    def serve_raw() -> None:
+        listener.settimeout(0.1)
+        while not stop_event.is_set():
+            try:
+                conn, _ = listener.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            with conn:
+                conn.recv(4096)
+                payload = f"MALFORMED_STATUS {'x' * 210}{token} end\r\n\r\n".encode("utf-8")
+                conn.sendall(payload)
+
+    raw_thread = threading.Thread(target=serve_raw, daemon=True)
+    raw_thread.start()
+    try:
+        bad_spec = BackendSpec("openai-compat", model="raw-bad", base_url=f"http://127.0.0.1:{port}/v1",
+                               api_key_env="RAW_TOK")
+        env = {"RAW_TOK": token}
+        with pytest.raises(LlmRuntimeError) as exc:
+            build_backend(bad_spec, env).complete("hello", SCHEMA)
+        assert exc.value.reason == "network"
+        assert token not in str(exc.value) and prefix not in str(exc.value)
+
+        bin_dir = tmp_path / "bin"
+        ok_cmd = _make_script(bin_dir, "ok", "import json\nprint(json.dumps({'rule_hits': [], 'proposed_rules': []}))")
+        runner = FailoverRunner([
+            build_backend(bad_spec, env),
+            build_backend(BackendSpec("command", model="backup", command=(str(ok_cmd),)), {}),
+        ])
+        assert runner.complete("hello", SCHEMA) == VALID_REPLY
+        assert [(a.model, a.status) for a in runner.attempts] == [("raw-bad", "failed"), ("backup", "ok")]
+        leaked = " ".join(str(a.error or "") for a in runner.attempts) + " " + " ".join(runner.notes)
+        assert token not in leaked and prefix not in leaked
+    finally:
+        stop_event.set()
+        listener.close()
+        raw_thread.join(timeout=5)
+
+    # 2. HTTP 500 echoing the bearer token right across the 240-char truncation boundary.
+    boundary_body = f"{'y' * 222}{token} trailing"
+    server, thread, base_url = _start_server(lambda _p, _h, _b: (500, boundary_body))
+    try:
+        spec = BackendSpec("openai-compat", model="b", base_url=base_url, api_key_env="RAW_TOK")
+        with pytest.raises(LlmRuntimeError) as exc:
+            build_backend(spec, {"RAW_TOK": token}).complete("hello", SCHEMA)
+        assert token not in str(exc.value) and prefix not in str(exc.value)
     finally:
         _stop_server(server, thread)
 

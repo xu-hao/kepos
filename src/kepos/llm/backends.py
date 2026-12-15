@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+import http.client
 import json
 import os
 from pathlib import Path
@@ -35,12 +36,16 @@ EXPORT_PREFIX = re.compile(r"^export\s+")
 INLINE_COMMENT = re.compile(r"\s+#.*$")
 
 
+def _scrub_secret(text: str, secret: str | None) -> str:
+    return text.replace(secret, REDACTED) if secret else text
+
+
 class LlmRuntimeError(Exception):
     """A runtime, transport, quota, auth, or malformed-output backend failure eligible for failover."""
 
-    def __init__(self, reason: str, detail: str) -> None:
+    def __init__(self, reason: str, detail: str, *, secret: str | None = None) -> None:
         self.reason = reason
-        self.detail = safe_text(detail, 240)
+        self.detail = safe_text(_scrub_secret(detail, secret), 240)
         super().__init__(f"{reason}: {self.detail}")
 
 
@@ -75,7 +80,7 @@ def classify_error_text(text: str, default: str = "process_error") -> str:
     return default
 
 
-def _parse_json_dict(raw: str, label: str) -> dict[str, Any]:
+def _parse_json_dict(raw: str, label: str, *, secret: str | None = None) -> dict[str, Any]:
     text = raw.strip()
     fenced = CODE_FENCE.match(text)
     if fenced:
@@ -83,9 +88,11 @@ def _parse_json_dict(raw: str, label: str) -> dict[str, Any]:
     try:
         parsed = json.loads(text)
     except ValueError as exc:
-        raise LlmRuntimeError("invalid_json", f"{label}: response is not valid JSON ({exc})") from exc
+        raise LlmRuntimeError("invalid_json", f"{label}: response is not valid JSON ({exc})", secret=secret) from exc
     if not isinstance(parsed, dict):
-        raise LlmRuntimeError("invalid_json", f"{label}: expected JSON object, got {type(parsed).__name__}")
+        raise LlmRuntimeError(
+            "invalid_json", f"{label}: expected JSON object, got {type(parsed).__name__}", secret=secret,
+        )
     return parsed
 
 
@@ -242,13 +249,13 @@ def _http_error_reason(status: int, body: str) -> str:
     return classify_error_text(body, "http_error")
 
 
-def _extract_openai_content(payload: dict[str, Any]) -> dict[str, Any]:
+def _extract_openai_content(payload: dict[str, Any], *, secret: str | None = None) -> dict[str, Any]:
     choices = payload.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-        raise LlmRuntimeError("invalid_json", "openai-compat: response missing choices[0]")
+        raise LlmRuntimeError("invalid_json", "openai-compat: response missing choices[0]", secret=secret)
     message = choices[0].get("message")
     if not isinstance(message, dict):
-        raise LlmRuntimeError("invalid_json", "openai-compat: choices[0] missing message")
+        raise LlmRuntimeError("invalid_json", "openai-compat: choices[0] missing message", secret=secret)
     parsed = message.get("parsed")
     if isinstance(parsed, dict):
         return parsed
@@ -257,8 +264,8 @@ def _extract_openai_content(payload: dict[str, Any]) -> dict[str, Any]:
         parts = [str(block.get("text", "")) for block in content if isinstance(block, dict)]
         content = "\n".join(parts)
     if not isinstance(content, str) or not content.strip():
-        raise LlmRuntimeError("invalid_json", "openai-compat: empty message content")
-    return _parse_json_dict(content, "openai-compat")
+        raise LlmRuntimeError("invalid_json", "openai-compat: empty message content", secret=secret)
+    return _parse_json_dict(content, "openai-compat", secret=secret)
 
 
 def _unquote_env_value(raw: str) -> str:
@@ -308,10 +315,6 @@ def _resolve_api_key(spec: BackendSpec, environ: Mapping[str, str]) -> str:
     return token
 
 
-def _scrub_secret(text: str, secret: str | None) -> str:
-    return text.replace(secret, REDACTED) if secret else text
-
-
 @dataclass(frozen=True)
 class OpenAICompatBackend:
     spec: BackendSpec
@@ -336,29 +339,26 @@ class OpenAICompatBackend:
         }
         request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
         raw = self._post(request, token)
-        try:
-            return _extract_openai_content(_parse_json_dict(raw, "openai-compat"))
-        except LlmRuntimeError as exc:
-            raise LlmRuntimeError(exc.reason, _scrub_secret(exc.detail, token)) from exc
+        return _extract_openai_content(_parse_json_dict(raw, "openai-compat", secret=token), secret=token)
 
     def _post(self, request: urllib.request.Request, secret: str | None) -> str:
         try:
             with urllib.request.urlopen(request, timeout=self.spec.timeout_seconds) as response:
                 return response.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as exc:
-            detail = _scrub_secret(exc.read(MAX_HTTP_ERROR_BYTES).decode("utf-8", errors="replace"), secret)
+            detail = exc.read(MAX_HTTP_ERROR_BYTES).decode("utf-8", errors="replace")
             reason = _http_error_reason(exc.code, detail)
-            message = _scrub_secret(f"HTTP {exc.code}: {detail or exc.reason}", secret)
-            raise LlmRuntimeError(reason, message) from exc
+            raise LlmRuntimeError(reason, f"HTTP {exc.code}: {detail or exc.reason}", secret=secret) from exc
         except (TimeoutError, socket.timeout) as exc:
             raise LlmRuntimeError("timeout", f"openai-compat timed out after {self.spec.timeout_seconds:g}s") from exc
+        except http.client.HTTPException as exc:
+            raise LlmRuntimeError("network", f"openai-compat HTTP protocol error: {exc}", secret=secret) from exc
         except urllib.error.URLError as exc:
             if isinstance(exc.reason, (TimeoutError, socket.timeout)):
                 raise LlmRuntimeError("timeout", "openai-compat request timed out") from exc
-            detail = _scrub_secret(f"openai-compat network error: {exc.reason}", secret)
-            raise LlmRuntimeError("network", detail) from exc
+            raise LlmRuntimeError("network", f"openai-compat network error: {exc.reason}", secret=secret) from exc
         except OSError as exc:
-            raise LlmRuntimeError("network", _scrub_secret(f"openai-compat I/O error: {exc}", secret)) from exc
+            raise LlmRuntimeError("network", f"openai-compat I/O error: {exc}", secret=secret) from exc
 
 
 def build_backend(spec: BackendSpec, environ: Mapping[str, str] | None = None) -> LlmBackend:
