@@ -12,21 +12,21 @@ from kepos import __version__
 from kepos.cli import main
 
 
-def test_version_is_0_2_0() -> None:
-    assert __version__ == "0.2.0"
+def test_version_is_0_3_0() -> None:
+    assert __version__ == "0.3.0"
 
 
 def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc:
         main(["--version"])
     assert exc.value.code == 0
-    assert capsys.readouterr().out.strip() == "kepos 0.2.0"
+    assert capsys.readouterr().out.strip() == "kepos 0.3.0"
 
 
 def test_python_dash_m_entry_point(tmp_path: Path) -> None:
     proc = run_module(["--version"], tmp_path, isolated_env(tmp_path, with_git=False))
     assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip() == "kepos 0.2.0"
+    assert proc.stdout.strip() == "kepos 0.3.0"
 
 
 def test_help_lists_agile_subcommands(capsys: pytest.CaptureFixture[str]) -> None:
@@ -72,7 +72,7 @@ def test_clean_tree_exits_zero_with_json_envelope(tmp_path, capsys, monkeypatch)
     code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 0
     assert payload["format"] == "kepos-gate-v1"
-    assert payload["version"] == "0.2.0"
+    assert payload["version"] == "0.3.0"
     assert payload["ok"] is True and payload["exit_code"] == 0
     assert payload["config"] is None
     assert payload["summary"]["files_scanned"] == 1
