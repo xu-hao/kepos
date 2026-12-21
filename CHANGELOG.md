@@ -2,6 +2,15 @@
 
 All notable changes to `kepos` are documented in this file.
 
+## Unreleased
+
+- Built the sdist and wheel with `flit_core` to normalize file modes regardless of
+  the build umask (`#33`). The release check requires `0644` for regular files and
+  `0755` for executables, directory entries, and symlinks. It checks file modes and symlink
+  targets against the Git index and rejects untracked content in the sdist and wheel
+  package. The sdist omits `MANIFEST.in`, `setup.cfg`, and the egg-info directory,
+  and the wheel omits `top_level.txt`.
+
 ## 0.3.0 — 2026-12-15
 
 - Opt-in LLM learned-rule evaluation, uncovered-friction rule discovery, and ordered

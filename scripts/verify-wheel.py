@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import configparser
+from collections.abc import Iterable
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+from typing import NamedTuple
 import zipfile
 
 sys.path.insert(0, str(Path("src").resolve()))
@@ -27,16 +31,118 @@ MODULES = (
     *(f"llm/{name}.py" for name in ("__init__", "analyze", "backends", "config", "evidence")),
 )
 
+
+class EntryPointsParser(configparser.ConfigParser):
+    def optionxform(self, optionstr: str) -> str:
+        return optionstr
+
+
+class MemberMode(NamedTuple):
+    permissions: int
+    kind: str = "file"
+    target: str = ""
+
+    def describe(self) -> str:
+        mode = f"0{self.permissions:03o}"
+        if self.kind == "symlink":
+            return f"{mode} symlink to {self.target!r}"
+        return mode if self.kind == "file" else f"{mode} {self.kind}"
+
+
+DIRECTORY = MemberMode(0o755, "directory")
+
+
+def tracked_modes() -> dict[str, MemberMode]:
+    listing = subprocess.check_output(["git", "ls-files", "--stage", "-z"])
+    modes = {}
+    for entry in listing.split(b"\0")[:-1]:
+        fields, path = entry.split(b"\t", maxsplit=1)
+        mode, oid, stage = fields.split()
+        name = os.fsdecode(path)
+        assert stage == b"0", f"Unmerged path in Git index: {name}"
+        if mode == b"120000":
+            target = subprocess.check_output(["git", "cat-file", "blob", os.fsdecode(oid)])
+            modes[name] = MemberMode(0o755, "symlink", os.fsdecode(target))
+        elif mode in (b"100644", b"100755"):
+            modes[name] = MemberMode(0o755 if mode == b"100755" else 0o644)
+    return modes
+
+
+def with_directories(files: dict[str, MemberMode]) -> dict[str, MemberMode]:
+    directories = {
+        parent.as_posix(): DIRECTORY
+        for name in files for parent in PurePosixPath(name).parents
+        if parent != PurePosixPath(".")
+    }
+    return directories | files
+
+
+def wheel_modes(archive: zipfile.ZipFile) -> Iterable[tuple[str, MemberMode]]:
+    kinds = {stat.S_IFREG: "file", stat.S_IFDIR: "directory", stat.S_IFLNK: "symlink"}
+    for member in archive.infolist():
+        stored = member.external_attr >> 16
+        file_type = stat.S_IFMT(stored)
+        if file_type == 0:
+            file_type = stat.S_IFDIR if member.is_dir() else stat.S_IFREG
+        kind = kinds.get(file_type, "special file")
+        target = os.fsdecode(archive.read(member)) if kind == "symlink" else ""
+        yield member.filename, MemberMode(stat.S_IMODE(stored), kind, target)
+
+
+def sdist_modes(archive: tarfile.TarFile) -> Iterable[tuple[str, MemberMode]]:
+    for member in archive.getmembers():
+        if member.issym():
+            yield member.name, MemberMode(member.mode, "symlink", member.linkname)
+        elif member.isdir():
+            yield member.name, MemberMode(member.mode, "directory")
+        else:
+            kind = "file" if member.isfile() else "special file"
+            yield member.name, MemberMode(member.mode, kind)
+
+
+def verify_member_modes(
+    archive: str, members: Iterable[tuple[str, MemberMode]], expected_modes: dict[str, MemberMode],
+    *, tracked_prefix: str = "",
+) -> None:
+    problems = []
+    for name, stored in members:
+        path = name.removesuffix("/") if stored.kind == "directory" else name
+        wanted = expected_modes.get(path)
+        if wanted is None:
+            if name.startswith(tracked_prefix) or stored.kind == "symlink":
+                problems.append(f"{name} ({stored.describe()}, expected a Git-tracked path)")
+                continue
+            # Wheel entries outside the package still need normalized modes.
+            file_mode = 0o755 if stored.permissions & stat.S_IXUSR else 0o644
+            wanted = DIRECTORY if stored.kind == "directory" else MemberMode(file_mode)
+        if stored != wanted:
+            problems.append(f"{name} ({stored.describe()}, expected {wanted.describe()})")
+    assert not problems, f"Invalid members in {archive}: {', '.join(problems)}"
+
+
 assert wheel.is_file(), f"Missing wheel: {wheel}"
 assert sdist.is_file(), f"Missing sdist: {sdist}"
 
-with zipfile.ZipFile(wheel) as archive:
-    names = archive.namelist()
+tracked = tracked_modes()
+dist_info = f"kepos-{expected}.dist-info"
+wheel_expected = {
+    f"{dist_info}/{name}": MemberMode(0o644)
+    for name in ("METADATA", "WHEEL", "RECORD", "entry_points.txt", "licenses/LICENSE")
+}
+wheel_expected.update({
+    name.removeprefix("src/") if name.startswith("src/kepos/") else name: mode
+    for name, mode in tracked.items()
+})
+with zipfile.ZipFile(wheel) as wheel_archive:
+    verify_member_modes(
+        wheel.name, wheel_modes(wheel_archive), with_directories(wheel_expected), tracked_prefix="kepos/",
+    )
+    names = wheel_archive.namelist()
     for module in MODULES:
         assert f"kepos/{module}" in names, f"Missing module in wheel: {module}"
     for forbidden in ("tests/", "scripts/", "docs/"):
         assert not any(name.startswith(forbidden) for name in names), f"{forbidden} must not be inside wheel"
-    metadata = archive.read(f"kepos-{expected}.dist-info/METADATA").decode("utf-8")
+    metadata = wheel_archive.read(f"{dist_info}/METADATA").decode("utf-8")
     assert "Name: kepos\n" in metadata
     assert f"Version: {expected}\n" in metadata
     assert "Requires-Python: >=3.11\n" in metadata
@@ -44,11 +150,17 @@ with zipfile.ZipFile(wheel) as archive:
         line for line in metadata.splitlines() if line.startswith("Requires-Dist:") and "; extra ==" not in line
     ]
     assert runtime_deps == [], f"kepos must have zero runtime dependencies: {runtime_deps}"
-    entrypoints = archive.read(f"kepos-{expected}.dist-info/entry_points.txt").decode("utf-8")
-    scripts = [line.strip() for line in entrypoints.splitlines() if "=" in line]
-    assert scripts == ["kepos = kepos.cli:main"], f"Unexpected console scripts: {scripts}"
+    entrypoints = wheel_archive.read(f"{dist_info}/entry_points.txt").decode("utf-8")
+    # Every INI section, including [DEFAULT], is an entry point group.
+    parser = EntryPointsParser(delimiters=("=",), interpolation=None, default_section="")
+    parser.read_string(entrypoints)
+    groups = {group: dict(parser[group]) for group in parser.sections()}
+    assert groups == {"console_scripts": {"kepos": "kepos.cli:main"}}, f"Unexpected entry points: {groups}"
 
+sdist_expected = {f"kepos-{expected}/PKG-INFO": MemberMode(0o644)}
+sdist_expected.update({f"kepos-{expected}/{name}": mode for name, mode in tracked.items()})
 with tarfile.open(sdist) as archive:
+    verify_member_modes(sdist.name, sdist_modes(archive), with_directories(sdist_expected))
     sdist_names = set(archive.getnames())
     for required in (
         "README.md", "LICENSE", "CHANGELOG.md", "AGENTS.md", "gardenia.toml", "kepos.toml", "pyproject.toml",
