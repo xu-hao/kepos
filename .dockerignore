@@ -1,0 +1,4 @@
+# Keep the overflow toolchain build context minimal; copy only dependency manifests.
+*
+!.agcoord/Dockerfile
+!pyproject.toml

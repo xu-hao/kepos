@@ -12,6 +12,7 @@ import zipfile
 
 import pytest
 
+from conftest import git
 from kepos import __version__ as VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,19 +36,25 @@ def files_under(folder: Path) -> list[Path]:
     )
 
 
+def copy_sdist_tree(target: Path, root: Path = ROOT) -> list[Path]:
+    """Copy the sdist payload from ``root`` into ``target`` with normalized modes."""
+    paths = [root / name for name in SDIST_FILES]
+    paths += [path for folder in SDIST_FOLDERS for path in files_under(root / folder)]
+    for path in paths:
+        destination = target / path.relative_to(root)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(path.read_bytes())
+        destination.chmod(0o755 if path == root / "scripts/check" else 0o644)
+    (target / "CLAUDE.md").symlink_to("AGENTS.md")
+    return [path.relative_to(root) for path in paths]
+
+
 def make_checkout(
     tmp_path: Path, archive_name: str, member_name: str, mode: int, *, target: str | None = None,
 ) -> Path:
     """Create a Git index and matching archives, with one deliberate discrepancy."""
     checkout = tmp_path / "checkout"
-    paths = [ROOT / name for name in SDIST_FILES]
-    paths += [path for folder in SDIST_FOLDERS for path in files_under(ROOT / folder)]
-    for path in paths:
-        destination = checkout / path.relative_to(ROOT)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(path.read_bytes())
-        destination.chmod(0o755 if path == ROOT / "scripts/check" else 0o644)
-    (checkout / "CLAUDE.md").symlink_to("AGENTS.md")
+    relative_paths = copy_sdist_tree(checkout)
     subprocess.run(["git", "init", "--quiet"], cwd=checkout, check=True)
     subprocess.run(["git", "-c", "core.fileMode=true", "add", "."], cwd=checkout, check=True)
 
@@ -56,7 +63,7 @@ def make_checkout(
     wheel_fault = member_name if archive_name == WHEEL else None
     sdist_fault = member_name if archive_name == SDIST else None
     write_wheel(dist / WHEEL, checkout, wheel_fault, mode)
-    write_sdist(dist / SDIST, checkout, [path.relative_to(ROOT) for path in paths], sdist_fault, mode, target)
+    write_sdist(dist / SDIST, checkout, relative_paths, sdist_fault, mode, target)
     return checkout
 
 
@@ -140,10 +147,21 @@ def test_accepts_a_symlink_with_its_tracked_target(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_flit_build_preserves_git_modes_under_private_umask(tmp_path: Path) -> None:
-    checkout = tmp_path / "clone"
-    subprocess.run(["git", "clone", "--no-local", "--quiet", str(ROOT), str(checkout)], check=True, umask=0o077)
-    source_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT)
+def source_repo(tmp_path: Path, root: Path = ROOT) -> Path:
+    """Return a Git repo to clone: ``root`` when ``.git`` is present, else a committed staging repo."""
+    if (root / ".git").exists():
+        return root
+    origin = tmp_path / "origin"
+    copy_sdist_tree(origin, root)
+    git(["init", "--quiet"], origin)
+    git(["-c", "core.fileMode=true", "add", "."], origin)
+    git(["commit", "-q", "-m", "init"], origin)
+    return origin
+
+
+def _assert_flit_build_preserves_git_modes(source: Path, checkout: Path) -> None:
+    subprocess.run(["git", "clone", "--no-local", "--quiet", str(source), str(checkout)], check=True, umask=0o077)
+    source_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source)
     assert subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=checkout) == source_head
     assert stat.S_IMODE((checkout / "src/kepos/__init__.py").stat().st_mode) == 0o600
     assert stat.S_IMODE((checkout / "scripts/check").stat().st_mode) == 0o700
@@ -176,3 +194,14 @@ def test_flit_build_preserves_git_modes_under_private_umask(tmp_path: Path) -> N
             else:
                 wanted = 0o644
             assert stat.S_IMODE(info.external_attr >> 16) == wanted, info.filename
+
+
+def test_flit_build_preserves_git_modes_under_private_umask(tmp_path: Path) -> None:
+    _assert_flit_build_preserves_git_modes(source_repo(tmp_path), tmp_path / "clone")
+
+
+def test_flit_build_preserves_git_modes_from_gitless_tree(tmp_path: Path) -> None:
+    export = tmp_path / "export"
+    copy_sdist_tree(export)
+    assert not (export / ".git").exists()
+    _assert_flit_build_preserves_git_modes(source_repo(tmp_path, export), tmp_path / "clone")
