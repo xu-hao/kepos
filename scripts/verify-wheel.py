@@ -33,7 +33,8 @@ MODULES = (
 
 
 class EntryPointsParser(configparser.ConfigParser):
-    optionxform = staticmethod(str)
+    def optionxform(self, optionstr: str) -> str:
+        return optionstr
 
 
 class MemberMode(NamedTuple):

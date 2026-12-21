@@ -158,8 +158,8 @@ def test_flit_build_preserves_git_modes_under_private_umask(tmp_path: Path) -> N
     listing = subprocess.check_output(["git", "ls-files", "--stage", "-z"], cwd=checkout)
     expected = {}
     for entry in listing.rstrip(b"\0").split(b"\0"):
-        fields, name = entry.split(b"\t", maxsplit=1)
-        expected[os.fsdecode(name)] = mode_by_index[fields.split()[0]]
+        fields, index_path = entry.split(b"\t", maxsplit=1)
+        expected[os.fsdecode(index_path)] = mode_by_index[fields.split()[0]]
 
     with tarfile.open(checkout / "dist" / SDIST) as sdist:
         assert sdist.getmember(f"{PREFIX}/scripts/check").mode == 0o755
