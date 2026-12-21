@@ -27,16 +27,33 @@ MODULES = (
     *(f"llm/{name}.py" for name in ("__init__", "analyze", "backends", "config", "evidence")),
 )
 
+
+def unreadable(members: list[tuple[str, int, bool]]) -> list[str]:
+    """Name, with its mode, each archive member that others cannot read; a directory also needs search permission."""
+    named = []
+    for name, mode, is_dir in members:
+        needed = 0o005 if is_dir else 0o004
+        if mode & needed != needed:
+            named.append(f"{name} ({mode & 0o7777:04o})")
+    return named
+
+
 assert wheel.is_file(), f"Missing wheel: {wheel}"
 assert sdist.is_file(), f"Missing sdist: {sdist}"
 
-with zipfile.ZipFile(wheel) as archive:
-    names = archive.namelist()
+# A function definition in the module stops mypy from typing each with statement's target on its own,
+# so the wheel's archive has a name of its own.
+with zipfile.ZipFile(wheel) as wheel_archive:
+    private = unreadable(
+        [(info.filename, info.external_attr >> 16, info.is_dir()) for info in wheel_archive.infolist()]
+    )
+    assert not private, f"Files in {wheel.name} that others cannot read: {', '.join(private)}"
+    names = wheel_archive.namelist()
     for module in MODULES:
         assert f"kepos/{module}" in names, f"Missing module in wheel: {module}"
     for forbidden in ("tests/", "scripts/", "docs/"):
         assert not any(name.startswith(forbidden) for name in names), f"{forbidden} must not be inside wheel"
-    metadata = archive.read(f"kepos-{expected}.dist-info/METADATA").decode("utf-8")
+    metadata = wheel_archive.read(f"kepos-{expected}.dist-info/METADATA").decode("utf-8")
     assert "Name: kepos\n" in metadata
     assert f"Version: {expected}\n" in metadata
     assert "Requires-Python: >=3.11\n" in metadata
@@ -44,11 +61,13 @@ with zipfile.ZipFile(wheel) as archive:
         line for line in metadata.splitlines() if line.startswith("Requires-Dist:") and "; extra ==" not in line
     ]
     assert runtime_deps == [], f"kepos must have zero runtime dependencies: {runtime_deps}"
-    entrypoints = archive.read(f"kepos-{expected}.dist-info/entry_points.txt").decode("utf-8")
+    entrypoints = wheel_archive.read(f"kepos-{expected}.dist-info/entry_points.txt").decode("utf-8")
     scripts = [line.strip() for line in entrypoints.splitlines() if "=" in line]
     assert scripts == ["kepos = kepos.cli:main"], f"Unexpected console scripts: {scripts}"
 
 with tarfile.open(sdist) as archive:
+    private = unreadable([(member.name, member.mode, member.isdir()) for member in archive.getmembers()])
+    assert not private, f"Files in {sdist.name} that others cannot read: {', '.join(private)}"
     sdist_names = set(archive.getnames())
     for required in (
         "README.md", "LICENSE", "CHANGELOG.md", "AGENTS.md", "gardenia.toml", "kepos.toml", "pyproject.toml",
