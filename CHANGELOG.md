@@ -2,7 +2,7 @@
 
 All notable changes to `kepos` are documented in this file.
 
-## Unreleased
+## 0.3.1 — 2026-12-21
 
 - Built the sdist and wheel with `flit_core` to normalize file modes regardless of
   the build umask (`#33`). The release check requires `0644` for regular files and
