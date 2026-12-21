@@ -49,7 +49,7 @@ configuration, missing state directory outside Git, invalid transition, etc.), `
 also emits a structured error envelope on stdout alongside the stderr message:
 
 ```json
-{"format": "kepos-gate-v1", "version": "0.3.0", "ok": false, "exit_code": 2, "error": "..."}
+{"format": "kepos-gate-v1", "version": "0.3.1", "ok": false, "exit_code": 2, "error": "..."}
 ```
 
 CLI syntax errors caught by `argparse` (such as an unknown flag) print standard usage
@@ -63,7 +63,7 @@ Emitted by `kepos gate --json`:
 ```json
 {
   "format": "kepos-gate-v1",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "root": "/repo",
   "config": "/repo/kepos.toml",
   "ok": false,
@@ -112,7 +112,7 @@ Emitted by `kepos retro --json`:
 ```json
 {
   "format": "kepos-retro-v1",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "root": "/repo",
   "state": "/repo/.git/kepos/watermarks.json",
   "mode": "incremental",
@@ -184,7 +184,7 @@ Emitted by `kepos backlog <action> --json`:
 ```json
 {
   "format": "kepos-backlog-v1",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "action": "add",
   "ok": true,
   "exit_code": 0,

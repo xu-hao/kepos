@@ -3,7 +3,7 @@
 Quality gates, one-way shrinking ratchets, retrospective friction mining, and a shared
 smell backlog for repositories where coding agents work.
 
-`kepos` (`0.3.0`) is a zero-dependency Python 3.11+ CLI (standard library only) paired
+`kepos` (`0.3.1`) is a zero-dependency Python 3.11+ CLI (standard library only) paired
 with two agent skills (`harden` and `refine`).
 
 ## Why `kepos` exists alongside Ruff, mypy, and ESLint
@@ -59,7 +59,7 @@ Install the CLI from PyPI (Python 3.11+):
 uv tool install kepos
 # or: pipx install kepos
 # or: pip install kepos
-kepos --version  # kepos 0.3.0
+kepos --version  # kepos 0.3.1
 ```
 
 Install the plugin so your coding agent gets the `harden` and `refine` skills:

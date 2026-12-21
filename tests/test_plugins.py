@@ -38,9 +38,9 @@ elif name == "agy" and args[1] == "validate":
     print(json.dumps({"manifest": ".antigravity-plugin/plugin.json", "components": {"skills": len(skills)},
                       "findings": []}))
 elif name == "agy" and args[1] == "list":
-    print(json.dumps([{"name": "kepos", "version": "0.3.0", "skills": skills}]))
+    print(json.dumps([{"name": "kepos", "version": "0.3.1", "skills": skills}]))
 elif args[:2] == ["plugin", "list"]:
-    print(json.dumps({"installed": [{"pluginId": "kepos@kepos", "version": "0.3.0"}]}))
+    print(json.dumps({"installed": [{"pluginId": "kepos@kepos", "version": "0.3.1"}]}))
 elif args[:1] == ["debug"]:
     print(json.dumps([{"content": [{"text": "".join(f"- kepos:{s}: text\\n" for s in skills)}]}]))
 """
@@ -86,7 +86,7 @@ def test_version_drift_fails_and_names_the_manifest(checkout: Path, manifest: st
     edit_json(checkout / manifest, lambda data: data.update(version="9.9.9"))
     result = check(checkout, "--no-native")
     assert result.returncode == 1
-    assert f"FAIL {manifest}: version must be '0.3.0', not '9.9.9'" in result.stdout
+    assert f"FAIL {manifest}: version must be '0.3.1', not '9.9.9'" in result.stdout
 
 
 def test_package_version_bump_flags_every_manifest(checkout: Path) -> None:
