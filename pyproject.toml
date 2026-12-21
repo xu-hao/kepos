@@ -23,9 +23,9 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8", "build"]
+test = ["pytest>=8", "build", "flit_core>=3.12,<4"]
 docs = ["sphinx>=7.4", "myst-parser>=4", "furo"]
-dev = ["pytest>=8", "build", "mypy>=1.11", "ruff>=0.8", "sphinx>=7.4", "myst-parser>=4", "furo"]
+dev = ["pytest>=8", "build", "flit_core>=3.12,<4", "mypy>=1.11", "ruff>=0.8", "sphinx>=7.4", "myst-parser>=4", "furo"]
 
 [project.scripts]
 kepos = "kepos.cli:main"
