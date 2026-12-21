@@ -133,7 +133,9 @@ wheel_expected.update({
     for name, mode in tracked.items()
 })
 with zipfile.ZipFile(wheel) as wheel_archive:
-    verify_member_modes(wheel.name, wheel_modes(wheel_archive), with_directories(wheel_expected), tracked_prefix="kepos/")
+    verify_member_modes(
+        wheel.name, wheel_modes(wheel_archive), with_directories(wheel_expected), tracked_prefix="kepos/",
+    )
     names = wheel_archive.namelist()
     for module in MODULES:
         assert f"kepos/{module}" in names, f"Missing module in wheel: {module}"

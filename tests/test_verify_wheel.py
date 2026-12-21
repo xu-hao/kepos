@@ -169,5 +169,10 @@ def test_flit_build_preserves_git_modes_under_private_umask(tmp_path: Path) -> N
             assert member.mode == wanted, member.name
     with zipfile.ZipFile(checkout / "dist" / WHEEL) as wheel:
         for info in wheel.infolist():
-            wanted = 0o755 if info.is_dir() else expected.get(f"src/{info.filename}", 0o644)
+            if info.is_dir():
+                wanted = 0o755
+            elif info.filename.startswith("kepos/"):
+                wanted = expected[f"src/{info.filename}"]
+            else:
+                wanted = 0o644
             assert stat.S_IMODE(info.external_attr >> 16) == wanted, info.filename
