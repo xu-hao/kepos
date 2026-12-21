@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import configparser
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,10 @@ MODULES = (
 )
 
 
+class EntryPointsParser(configparser.ConfigParser):
+    optionxform = staticmethod(str)
+
+
 def unreadable(members: list[tuple[str, int, bool]]) -> list[str]:
     """Name, with its mode, each archive member that others cannot read; a directory also needs search permission."""
     named = []
@@ -41,8 +46,6 @@ def unreadable(members: list[tuple[str, int, bool]]) -> list[str]:
 assert wheel.is_file(), f"Missing wheel: {wheel}"
 assert sdist.is_file(), f"Missing sdist: {sdist}"
 
-# A function definition in the module stops mypy from typing each with statement's target on its own,
-# so the wheel's archive has a name of its own.
 with zipfile.ZipFile(wheel) as wheel_archive:
     private = unreadable(
         [(info.filename, info.external_attr >> 16, info.is_dir()) for info in wheel_archive.infolist()]
@@ -62,8 +65,11 @@ with zipfile.ZipFile(wheel) as wheel_archive:
     ]
     assert runtime_deps == [], f"kepos must have zero runtime dependencies: {runtime_deps}"
     entrypoints = wheel_archive.read(f"kepos-{expected}.dist-info/entry_points.txt").decode("utf-8")
-    scripts = [line.strip() for line in entrypoints.splitlines() if "=" in line]
-    assert scripts == ["kepos = kepos.cli:main"], f"Unexpected console scripts: {scripts}"
+    # Every INI section, including [DEFAULT], is an entry point group.
+    parser = EntryPointsParser(delimiters=("=",), interpolation=None, default_section="")
+    parser.read_string(entrypoints)
+    groups = {group: dict(parser[group]) for group in parser.sections()}
+    assert groups == {"console_scripts": {"kepos": "kepos.cli:main"}}, f"Unexpected entry points: {groups}"
 
 with tarfile.open(sdist) as archive:
     private = unreadable([(member.name, member.mode, member.isdir()) for member in archive.getmembers()])

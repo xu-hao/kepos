@@ -35,7 +35,7 @@ def files_under(folder: Path) -> list[Path]:
 def make_checkout(tmp_path: Path, private: str) -> Path:
     """Copy the checkout's sources and scripts, with dist/ archives of its files as a build packs them.
 
-    Everyone can read the archives' members except ``private``: a file gets mode 0600, a directory 0700.
+    Others can read the archives' members except a file with mode 0600 or a directory with mode 0744.
     """
     checkout = tmp_path / "checkout"
     for folder in ("src/kepos", "scripts"):
@@ -57,7 +57,7 @@ def make_checkout(tmp_path: Path, private: str) -> Path:
             wheel.writestr(info, data)
 
     def set_mode(member: tarfile.TarInfo) -> tarfile.TarInfo:
-        member.mode = 0o600 if member.name == private else 0o755 if member.mode & 0o100 else 0o644
+        member.mode = 0o600 if member.name == private else 0o644
         return member
 
     prefix = f"kepos-{VERSION}"
@@ -66,7 +66,7 @@ def make_checkout(tmp_path: Path, private: str) -> Path:
     with tarfile.open(dist / f"{prefix}.tar.gz", "w:gz") as sdist:
         top = tarfile.TarInfo(prefix)
         top.type = tarfile.DIRTYPE
-        top.mode = 0o700 if private == prefix else 0o755
+        top.mode = 0o744 if private == prefix else 0o755
         sdist.addfile(top)
         for path in paths:
             sdist.add(path, arcname=f"{prefix}/{path.relative_to(ROOT).as_posix()}", recursive=False, filter=set_mode)
@@ -76,7 +76,7 @@ def make_checkout(tmp_path: Path, private: str) -> Path:
 @pytest.mark.parametrize(("archive", "private", "mode"), [
     pytest.param(f"kepos-{VERSION}-py3-none-any.whl", "kepos/cli.py", "0600", id="wheel"),
     pytest.param(f"kepos-{VERSION}.tar.gz", f"kepos-{VERSION}/README.md", "0600", id="sdist"),
-    pytest.param(f"kepos-{VERSION}.tar.gz", f"kepos-{VERSION}", "0700", id="sdist directory"),
+    pytest.param(f"kepos-{VERSION}.tar.gz", f"kepos-{VERSION}", "0744", id="sdist directory"),
 ])
 def test_refuses_archives_with_files_that_others_cannot_read(
     tmp_path: Path, archive: str, private: str, mode: str

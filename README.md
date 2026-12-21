@@ -125,3 +125,7 @@ bash scripts/check
 `scripts/check` runs `ruff`, `mypy`, `pytest`, `kepos gate` on this repository,
 `scripts/check-plugins.py` (including isolated native host validation for installed agent
 CLIs), a warning-free Sphinx HTML build, `python -m build`, and `scripts/verify-wheel.py`.
+
+The build uses `flit_core` to set archive files to mode `0644` or `0755` for executable
+scripts regardless of the build umask. The release check requires read permission for
+others on each archive member and search permission on directory entries.

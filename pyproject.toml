@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=77"]
-build-backend = "setuptools.build_meta"
+requires = ["flit_core>=3.12,<4"]
+build-backend = "flit_core.buildapi"
 
 [project]
 name = "kepos"
@@ -35,11 +35,28 @@ Repository = "https://github.com/xu-hao/kepos"
 Issues = "https://github.com/xu-hao/kepos/issues"
 Changelog = "https://github.com/xu-hao/kepos/blob/main/CHANGELOG.md"
 
-[tool.setuptools.dynamic]
-version = {attr = "kepos.__version__"}
-
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.flit.sdist]
+include = [
+    "AGENTS.md",
+    "AGENTS.snippet.md",
+    "CHANGELOG.md",
+    "gardenia.toml",
+    "kepos.toml",
+    "scripts/",
+    "tests/**/*.py",
+    "skills/**/*.md",
+    ".readthedocs.yaml",
+    "plugin.json",
+    "gemini-extension.json",
+    ".agents/plugins/marketplace.json",
+    ".codex-plugin/plugin.json",
+    ".antigravity-plugin/plugin.json",
+    ".claude-plugin/plugin.json",
+    ".claude-plugin/marketplace.json",
+    "docs/**/*.md",
+    "docs/**/*.py",
+]
+exclude = ["docs/_build/"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

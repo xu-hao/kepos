@@ -2,6 +2,14 @@
 
 All notable changes to `kepos` are documented in this file.
 
+## Unreleased
+
+- Built the sdist and wheel with `flit_core` so every file has mode `0644` or `0755`
+  for an executable script, regardless of the build umask (`#33`). The release check
+  refuses files that others cannot read and directories that others cannot read or search.
+  The sdist omits `MANIFEST.in`, `setup.cfg`, and the egg-info directory, and the wheel
+  omits `top_level.txt`.
+
 ## 0.3.0 — 2026-12-15
 
 - Opt-in LLM learned-rule evaluation, uncovered-friction rule discovery, and ordered
