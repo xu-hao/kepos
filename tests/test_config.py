@@ -307,3 +307,74 @@ def test_broken_or_non_file_symlinked_config_exits_two(tmp_path: Path, capsys, m
                 assert payload["ok"] is False and payload["exit_code"] == 2
                 expected = "cannot read" if bad.name == "loop.toml" else "config file not found"
                 assert expected in payload["error"], (bad.name, cmd, extra, payload)
+
+
+def test_symlinked_config_with_distinct_workspace_root_isolates_workspace_from_target_and_link(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    policies = tmp_path / "policies"
+    policy = write(policies, "strict.toml", "[files]\nmax_lines = 4\n")
+    write(policies, "decoy.py", "x = 1\n")
+    links = tmp_path / "links"
+    write(links, "decoy.py", "x = 1\n")
+    link = links / "link.toml"
+    link.symlink_to("../policies/strict.toml")
+    workspace = tmp_path / "workspace"
+    write(workspace, "src/app.py", _lines(6))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    scope = ["--root", str(workspace), "--config", str(link)]
+
+    code, first_gate = kepos_json(["gate", *scope], elsewhere, capsys, monkeypatch)
+    assert code == 1 and [item["path"] for item in first_gate["violations"]] == ["src/app.py"]
+    assert first_gate["root"] == str(workspace.resolve()) and first_gate["config"] == str(policy.resolve())
+
+    for args in (["--init"], ["--migrate"]):
+        assert kepos(["ratchet", *args, *scope], elsewhere, capsys, monkeypatch)[0] == 0
+    assert link.is_symlink() and not (workspace / "kepos.toml").exists()
+
+    write(workspace, "src/app.py", _lines(8))
+    code, inc = kepos_json(["ratchet", "--allow-increase", "--reason", "grow", *scope], elsewhere, capsys, monkeypatch)
+    assert code == 0 and inc["root"] == str(workspace.resolve())
+    assert Path(inc["record"]).parent == (policies / "strict.ratchets").resolve()
+    assert not (workspace / "strict.ratchets").exists() and not (links / "link.ratchets").exists()
+
+    code, gated = kepos_json(["gate", *scope], elsewhere, capsys, monkeypatch)
+    assert code == 0 and [(b["path"], b["baseline"]) for b in gated["baselined"]] == [("src/app.py", 8)]
+
+    write(workspace, "src/app.py", _lines(5))
+    code, tight = kepos_json(["ratchet", "--tighten", *scope], elsewhere, capsys, monkeypatch)
+    assert code == 0 and Path(tight["record"]).parent == (policies / "strict.ratchets").resolve()
+    code, final_gate = kepos_json(["gate", *scope], elsewhere, capsys, monkeypatch)
+    assert code == 0 and [(b["path"], b["baseline"]) for b in final_gate["baselined"]] == [("src/app.py", 5)]
+
+
+def test_same_directory_symlink_alias_with_different_stem_uses_target_stem_records(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    same = tmp_path / "same"
+    policy = write(same, "strict.toml", "[files]\nmax_lines = 4\n")
+    write(same, "src/app.py", _lines(6))
+    alias = same / "alias.toml"
+    alias.symlink_to("strict.toml")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+
+    for args in (["--init"], ["--migrate"]):
+        assert kepos(["ratchet", *args, "--config", str(alias)], elsewhere, capsys, monkeypatch)[0] == 0
+    assert alias.is_symlink()
+
+    write(same, "src/app.py", _lines(8))
+    code, inc = kepos_json(
+        ["ratchet", "--allow-increase", "--reason", "grow", "--config", str(alias)], elsewhere, capsys, monkeypatch
+    )
+    assert code == 0 and inc["root"] == str(same.resolve()) and inc["config"] == str(policy.resolve())
+    assert Path(inc["record"]).parent == (same / "strict.ratchets").resolve()
+    assert not (same / "alias.ratchets").exists()
+
+    write(same, "src/app.py", _lines(5))
+    code, tight = kepos_json(["ratchet", "--tighten", "--config", str(alias)], elsewhere, capsys, monkeypatch)
+    assert code == 0 and Path(tight["record"]).parent == (same / "strict.ratchets").resolve()
+    assert not (same / "alias.ratchets").exists()
+    code, gated = kepos_json(["gate", "--config", str(alias)], elsewhere, capsys, monkeypatch)
+    assert code == 0 and [(b["path"], b["baseline"]) for b in gated["baselined"]] == [("src/app.py", 5)]
