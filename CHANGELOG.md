@@ -13,9 +13,9 @@ All notable changes to `kepos` are documented in this file.
     to `kepos.ratchets/`. `kepos gate` derives overrides from the inline baseline plus
     recorded deltas (carrying tightenings across closed-and-reopened epochs) and exits `1`
     while any override has slack above its current measurement so branch points stay tight.
-  - Edited, renamed (including dotfiles), or malformed records, non-directory or dangling
-    `kepos.ratchets` paths, raising records without a reason, and records without the
-    `layout` line exit `2`.
+  - Edited, renamed (including dotfiles), symlinked, or malformed records, unexpected
+    files, non-directory or symlinked `kepos.ratchets` paths (dangling or valid), raising
+    records without a reason, and records without the `layout` line exit `2`.
   - `kepos-ratchet-v1` gained `layout` and `record`; records use the new
     `kepos-ratchet-record-v1` file format.
   - Added a [technical report](https://github.com/xu-hao/kepos/blob/main/docs/ratchet-records.md) with the ceiling rule and its limits.
