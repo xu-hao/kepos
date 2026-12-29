@@ -242,18 +242,18 @@ def record_name(text: str) -> str:
 
 
 def _record_files(directory: Path) -> list[Path]:
-    """List record files; any non-directory path or unexpected file (including dotfiles) is an error."""
+    """List record files; any non-directory, symlink, or unexpected file (including dotfiles) is an error."""
 
     if not directory.exists() and not directory.is_symlink():
         return []
-    if not directory.is_dir():
+    if directory.is_symlink() or not directory.is_dir():
         raise KeposError(f"{directory}: must be a directory of ratchet records")
     try:
         files = sorted(directory.iterdir())
     except OSError as exc:
         raise KeposError(f"{directory}: cannot read: {exc}") from exc
     for path in files:
-        if not RECORD_NAME.match(path.name) or not path.is_file():
+        if path.is_symlink() or not RECORD_NAME.match(path.name) or not path.is_file():
             raise KeposError(f"{directory.name}/{path.name}: not a ratchet record written by `kepos ratchet`")
     return files
 

@@ -300,8 +300,8 @@ and run `kepos gate`.
 ### Rules for record files
 
 - Never edit, rename, or merge record files. The name is a hash of the content, and a
-  mismatch, a malformed record, a raising record without a reason, any other file in the
-  directory (including hidden dotfiles), or a non-directory or dangling symlink at
+  mismatch, a malformed record, a raising record without a reason, a symlinked record, any
+  other file in the directory (including hidden dotfiles), or a non-directory or symlink at
   `kepos.ratchets` exits `2`.
 - Do not delete records by hand: deleting a tightening raises the ceiling again. Undo a
   change with `git revert`, or record a new one.

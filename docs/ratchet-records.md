@@ -303,9 +303,9 @@ exits `1` (`910 > 900`) until reconciled with `kepos ratchet --allow-increase --
 (or `--tighten` if the other branch shrank the file).
 
 **Records are tamper-evident, not tamper-proof (assumption 3).** An edited, renamed
-(including to a hidden dotfile), or malformed record exits `2`, as do unexpected files in
-`kepos.ratchets/`, a non-directory or dangling symlink at `kepos.ratchets`, and a raising
-record without a reason. Honest limits remain:
+(including to a hidden dotfile), symlinked, or malformed record exits `2`, as do
+unexpected files in `kepos.ratchets/`, a non-directory or symlink at `kepos.ratchets`, and
+a raising record without a reason. Honest limits remain:
 
 - someone can write a new, consistent record by hand with a matching SHA-256 file name; it
   still requires a non-empty `reason` and appears in the diff;

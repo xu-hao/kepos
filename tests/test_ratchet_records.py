@@ -245,6 +245,26 @@ def test_dangling_records_symlink_is_rejected(repo) -> None:
     assert "must be a directory" in repo.run("gate", expect=2)["error"]
 
 
+def test_symlinked_record_file_is_rejected(repo) -> None:
+    [(record_path, _)] = _raised(repo).records().items()
+    payload = repo.root / "payload.toml"
+    record_path.rename(payload)
+    record_path.symlink_to("../payload.toml")
+    assert "not a ratchet record" in repo.run("gate", expect=2)["error"]
+    repo.write("kepos.toml", repo.read("kepos.toml").replace('layout = "records"\n', ""))
+    assert "not a ratchet record" in repo.run("gate", expect=2)["error"]
+
+
+def test_symlinked_records_directory_is_rejected(repo) -> None:
+    _raised(repo)
+    target = repo.root / "real_ratchets"
+    (repo.root / "kepos.ratchets").rename(target)
+    (repo.root / "kepos.ratchets").symlink_to("real_ratchets")
+    assert "must be a directory" in repo.run("gate", expect=2)["error"]
+    repo.write("kepos.toml", repo.read("kepos.toml").replace('layout = "records"\n', ""))
+    assert "must be a directory" in repo.run("gate", expect=2)["error"]
+
+
 def test_records_without_the_layout_line_are_rejected(repo) -> None:
     _raised(repo)
     repo.write("kepos.toml", repo.read("kepos.toml").replace('layout = "records"\n', ""))
