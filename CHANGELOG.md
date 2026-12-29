@@ -4,6 +4,11 @@ All notable changes to `kepos` are documented in this file.
 
 ## Unreleased
 
+- Resolved symlinked `--config` paths before deriving the default workspace root, policy
+  kind (`kepos.toml` vs. `pyproject.toml`), and sibling `<stem>.ratchets/` records
+  directory across `kepos gate`, `kepos ratchet`, and `kepos retro`, updating the target
+  policy file without replacing the symlink and rejecting broken, looping, or non-file
+  `--config` targets with exit `2` (`#41`).
 - Added an opt-in records layout for ratchets, so concurrent branches that tighten or raise
   ceilings merge with plain `git merge` and no merge driver (`#39`):
   - `kepos ratchet --migrate` tightens any existing slack and adds `layout = "records"` to

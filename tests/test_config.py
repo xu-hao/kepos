@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+import tomllib
 
 import pytest
 
-from conftest import kepos, kepos_json, write
+from conftest import init_repo, kepos, kepos_json, write
+from kepos.config import load_config
 
 BIG = "x = 1\n" * 5
 
@@ -135,3 +137,173 @@ def test_include_patterns_select_sources(tmp_path: Path, capsys, monkeypatch) ->
     code, payload = kepos_json(["gate"], tmp_path, capsys, monkeypatch)
     assert code == 1
     assert [v["path"] for v in payload["violations"]] == ["src/pkg/big.py"]
+
+
+def _lines(count: int) -> str:
+    return "".join(f"v{index} = {index}\n" for index in range(count))
+
+
+def test_symlinked_config_reads_target_records_and_preserves_record_symlink_rejection(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    real = tmp_path / "real"
+    policy = write(real, "strict.toml", "[files]\nmax_lines = 4\n")
+    write(real, "src/legacy.py", _lines(6))
+    for args in (["--init"], ["--migrate"]):
+        assert kepos(["ratchet", *args, "--config", str(policy)], tmp_path, capsys, monkeypatch)[0] == 0
+    write(real, "src/legacy.py", _lines(8))
+    assert kepos(["ratchet", "--allow-increase", "--reason", "grow", "--config", str(policy)],
+                 tmp_path, capsys, monkeypatch)[0] == 0
+
+    links = tmp_path / "links"
+    links.mkdir()
+    link = links / "link.toml"
+    link.symlink_to("../real/strict.toml")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+
+    for extra in ([], ["--root", str(real)]):
+        code, payload = kepos_json(["gate", *extra, "--config", str(link)], elsewhere, capsys, monkeypatch)
+        assert code == 0, payload
+        assert payload["root"] == str(real.resolve())
+        assert payload["config"] == str(policy.resolve())
+        assert [item["baseline"] for item in payload["baselined"]] == [8]
+    assert load_config(real, link).source == policy.resolve()
+
+    migrated_text = policy.read_text(encoding="utf-8")
+    policy.write_text(migrated_text.replace('layout = "records"\n', ""), encoding="utf-8")
+    code, _, err = kepos(["gate", "--config", str(link)], elsewhere, capsys, monkeypatch)
+    assert code == 2 and "strict.ratchets/ holds ratchet records" in err
+    policy.write_text(migrated_text, encoding="utf-8")
+
+    [record_file] = list((real / "strict.ratchets").glob("*.toml"))
+    moved = real / "payload.toml"
+    record_file.rename(moved)
+    record_file.symlink_to("../payload.toml")
+    code, _, err = kepos(["gate", "--config", str(link)], elsewhere, capsys, monkeypatch)
+    assert code == 2 and "not a ratchet record" in err
+    record_file.unlink()
+    moved.rename(record_file)
+
+    moved_dir = real / "real_ratchets"
+    (real / "strict.ratchets").rename(moved_dir)
+    (real / "strict.ratchets").symlink_to("real_ratchets")
+    code, _, err = kepos(["gate", "--config", str(link)], elsewhere, capsys, monkeypatch)
+    assert code == 2 and "must be a directory" in err
+
+
+def test_symlinked_config_ratchet_lifecycle_updates_target_and_target_records(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    real = tmp_path / "real"
+    policy = write(real, "strict.toml", "[files]\nmax_lines = 4\n")
+    write(real, "src/legacy.py", _lines(6))
+    links = tmp_path / "links"
+    links.mkdir()
+    link = links / "link.toml"
+    link.symlink_to("../real/strict.toml")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+
+    code, init_payload = kepos_json(["ratchet", "--init", "--config", str(link)], elsewhere, capsys, monkeypatch)
+    assert code == 0 and link.is_symlink()
+    assert init_payload["root"] == str(real.resolve()) and init_payload["config"] == str(policy.resolve())
+    assert tomllib.loads(policy.read_text(encoding="utf-8"))["ratchets"]["files"] == {"src/legacy.py": {"lines": 6}}
+
+    code, mig_payload = kepos_json(["ratchet", "--migrate", "--config", str(link)], elsewhere, capsys, monkeypatch)
+    assert code == 0 and link.is_symlink() and mig_payload["layout"] == "records"
+    assert tomllib.loads(policy.read_text(encoding="utf-8"))["ratchets"]["layout"] == "records"
+
+    write(real, "src/legacy.py", _lines(8))
+    code, inc_payload = kepos_json(
+        ["ratchet", "--allow-increase", "--reason", "grow", "--config", str(link)], elsewhere, capsys, monkeypatch
+    )
+    assert code == 0 and inc_payload["config"] == str(policy.resolve())
+    assert Path(inc_payload["record"]).parent == (real / "strict.ratchets").resolve()
+    assert not (links / "link.ratchets").exists()
+    assert kepos(["gate", "--config", str(link)], elsewhere, capsys, monkeypatch)[0] == 0
+
+    write(real, "src/legacy.py", _lines(5))
+    assert kepos(["gate", "--config", str(link)], elsewhere, capsys, monkeypatch)[0] == 1
+    code, tight_payload = kepos_json(["ratchet", "--tighten", "--config", str(link)], elsewhere, capsys, monkeypatch)
+    assert code == 0 and Path(tight_payload["record"]).parent == (real / "strict.ratchets").resolve()
+
+    write(real, "src/legacy.py", _lines(4))
+    code, close_payload = kepos_json(
+        ["ratchet", "--tighten", "--root", str(real), "--config", str(link)], elsewhere, capsys, monkeypatch
+    )
+    assert code == 0 and Path(close_payload["record"]).parent == (real / "strict.ratchets").resolve()
+    assert not (links / "link.ratchets").exists()
+    assert kepos(["gate", "--root", str(real), "--config", str(link)], elsewhere, capsys, monkeypatch)[0] == 0
+
+
+def test_symlinked_pyproject_config_resolves_target_kind_and_kepos_ratchets(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    real = tmp_path / "real"
+    pyproject = write(real, "pyproject.toml", "[project]\nname = 'demo'\n\n[tool.kepos.files]\nmax_lines = 4\n")
+    write(real, "big.py", _lines(6))
+    links = tmp_path / "links"
+    links.mkdir()
+    second = links / "second.toml"
+    second.symlink_to("../real/pyproject.toml")
+    first = links / "first.toml"
+    first.symlink_to("second.toml")
+
+    for args in (["--init"], ["--migrate"]):
+        assert kepos(["ratchet", *args, "--config", str(first)], tmp_path, capsys, monkeypatch)[0] == 0
+    assert first.is_symlink() and second.is_symlink()
+    write(real, "big.py", _lines(7))
+    code, payload = kepos_json(
+        ["ratchet", "--allow-increase", "--reason", "grow", "--config", str(first)], tmp_path, capsys, monkeypatch
+    )
+    assert code == 0 and Path(payload["record"]).parent == (real / "kepos.ratchets").resolve()
+    assert not (links / "first.ratchets").exists() and not (real / "pyproject.ratchets").exists()
+    parsed = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    assert parsed["project"] == {"name": "demo"}
+    assert parsed["tool"]["kepos"]["ratchets"]["layout"] == "records"
+    code, gate_payload = kepos_json(["gate", "--config", str(first)], tmp_path, capsys, monkeypatch)
+    assert code == 0 and gate_payload["config"] == str(pyproject.resolve())
+
+
+def test_symlinked_config_retro_resolves_root_and_target_records(tmp_path: Path, capsys, monkeypatch) -> None:
+    real = init_repo(tmp_path / "real")
+    write(real, "strict.toml", '[retro]\ngate_logs = ["logs/*.log"]\n\n[ratchets]\nlayout = "records"\n')
+    write(real, "logs/check.log", "FAILED tests/test_a.py::test_one - AssertionError\n= 1 failed in 0.10s =\n")
+    links = tmp_path / "links"
+    links.mkdir()
+    link = links / "link.toml"
+    link.symlink_to("../real/strict.toml")
+
+    code, payload = kepos_json(
+        ["retro", "--config", str(link), "--no-transcripts", "--min-count", "1"], tmp_path, capsys, monkeypatch
+    )
+    assert code == 0 and payload["root"] == str(real.resolve())
+    assert payload["processed"]["gate_logs"]["files"] == 1
+
+    write(real, "strict.ratchets/notes.toml", "x = 1\n")
+    code, _, err = kepos(["retro", "--config", str(link), "--no-transcripts"], tmp_path, capsys, monkeypatch)
+    assert code == 2 and "not a ratchet record" in err
+
+
+def test_broken_or_non_file_symlinked_config_exits_two(tmp_path: Path, capsys, monkeypatch) -> None:
+    repo = init_repo(tmp_path / "repo")
+    bad_dir = tmp_path / "bad"
+    bad_dir.mkdir()
+    (bad_dir / "dangling.toml").symlink_to("missing.toml")
+    (bad_dir / "deep_dangling.toml").symlink_to("missing_dir/strict.toml")
+    (bad_dir / "loop.toml").symlink_to("loop.toml")
+    subdir = bad_dir / "subdir"
+    subdir.mkdir()
+    (bad_dir / "dir_link.toml").symlink_to("subdir")
+
+    commands = (["gate"], ["ratchet", "--tighten"], ["retro", "--no-transcripts"])
+    bad_links = [bad_dir / name for name in ("dangling.toml", "deep_dangling.toml", "loop.toml", "dir_link.toml")]
+    for bad in bad_links:
+        for cmd in commands:
+            for extra in ([], ["--root", str(repo)]):
+                code, payload = kepos_json([*cmd, *extra, "--config", str(bad)], tmp_path, capsys, monkeypatch)
+                assert code == 2, (bad.name, cmd, extra, payload)
+                assert payload["ok"] is False and payload["exit_code"] == 2
+                expected = "cannot read" if bad.name == "loop.toml" else "config file not found"
+                assert expected in payload["error"], (bad.name, cmd, extra, payload)
