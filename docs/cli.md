@@ -18,7 +18,8 @@ the current directory.
 ## `kepos gate`
 
 **What it reads, writes, and when to run it:** `kepos gate` reads your current workspace
-files alongside `kepos.toml` (or `[tool.kepos]` in `pyproject.toml`) without ever reading
+files alongside `kepos.toml` (or `[tool.kepos]` in `pyproject.toml`) and any
+[`kepos.ratchets/` records](configuration.md#ratchet-records) without ever reading
 `.git` or writing any files. Run it locally before committing and on every CI pull
 request check to block context bloat, oversized files or functions, `*_part2` split
 filenames, and inline linter/test suppressions.
@@ -34,10 +35,13 @@ Git, untracked files are checked too, and results are identical in a plain direc
 normal checkout, a linked `git worktree`, CI, or a `.git`-less container build.
 
 - Exits `0` when every file and symbol is within its ceiling (or its recorded
-  `[ratchets]` override).
-- Exits `1` when any violation is found.
-- Prints a hint when `kepos ratchet --tighten` can lower or remove legacy baseline
-  entries that have shrunk.
+  `[ratchets]` override — and, in the [records layout](configuration.md#ratchet-records),
+  no override has slack above its current measurement).
+- Exits `1` when any violation is found, or in the records layout when any override is
+  tightenable.
+- Prints a hint to run `kepos ratchet --tighten` when baseline entries have shrunk (a
+  non-blocking hint in the default inline layout; required in the records layout so branch
+  points stay tight).
 
 `.git`, `.hg`, `.svn`, `.venv`, `venv`, `node_modules`, `__pycache__`, `build`, `dist`,
 `.tox`, `.nox`, `.eggs`, `*.egg-info`, and tool caches (`.mypy_cache`, `.pytest_cache`,
@@ -50,13 +54,15 @@ files are ignored. Exclude other generated directories (such as `docs/_build`) v
 **What it reads, writes, and when to run it:** `kepos ratchet` reads your current
 workspace measurements and updates only the `[ratchets]` baseline tables in `kepos.toml`
 (or `[tool.kepos.ratchets]` in `pyproject.toml`), preserving comments and surrounding
-configuration. Run `--init` once when adopting `kepos` on an existing codebase, and run
+configuration. In the [records layout](configuration.md#ratchet-records) it writes one new
+file under `kepos.ratchets/` instead. Run `--init` once when adopting `kepos` on an existing codebase, and run
 `--tighten` after refactors so shrinking legacy files can never grow back.
 
 ```bash
 kepos ratchet --init [--dry-run] [--json]
 kepos ratchet --tighten [--dry-run] [--json]
 kepos ratchet --allow-increase --reason "..." [--dry-run] [--json]
+kepos ratchet --migrate [--dry-run] [--json]
 ```
 
 `kepos ratchet` manages **one-way (shrinking) overrides** for legacy excess above your
@@ -72,6 +78,11 @@ configured ceilings:
 - `--allow-increase --reason "..."` explicitly raises or adds baseline overrides for
   current violations and appends an audit record (`category`, `key`, `metric`, `old`,
   `new`, `reason`) to `ratchets.increases`. A non-empty `--reason` is required.
+- `--migrate` switches to the [records layout](configuration.md#ratchet-records), where
+  concurrent branches merge without ratchet conflicts. It tightens any current slack so the
+  frozen baseline starts tight, adds the `layout` line (changing no ceiling when already
+  tight), and preserves audit entries; running it again on a tight tree does nothing.
+  `--init` still writes the inline baseline, and refuses with exit `2` once records exist.
 - `--dry-run` previews planned changes without modifying disk. Writes are atomic and
   verified by round-trip TOML parsing before replacing the file.
 

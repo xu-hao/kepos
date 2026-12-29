@@ -27,7 +27,7 @@ class Report:
 
     @property
     def ok(self) -> bool:
-        return not self.violations
+        return not self.violations and not (self.config.ledger is not None and self.tightenable)
 
     @property
     def exit_code(self) -> int:

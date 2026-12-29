@@ -9,6 +9,7 @@ import tomllib
 from typing import Any
 
 from kepos.models import CATEGORIES, CATEGORY_METRICS, SUPPRESSION_KINDS, Baseline, KeposError
+from kepos.records import RECORDS_LAYOUT, Ledger, load_ledger, records_directory, reject_orphaned_records
 
 KEPOS_TOML = "kepos.toml"
 PYPROJECT_TOML = "pyproject.toml"
@@ -78,12 +79,13 @@ class RetroRule:
 
 @dataclass
 class Config:
-    """Validated policy plus the tracked baseline."""
+    """Validated policy plus the effective baseline (derived from ``ledger`` in the records layout)."""
 
     values: dict[str, dict[str, Any]]
     baseline: Baseline = field(default_factory=Baseline)
     source: Path | None = None
     source_kind: str | None = None
+    ledger: Ledger | None = None
 
     def get(self, section: str, key: str) -> Any:
         return self.values[section][key]
@@ -307,6 +309,9 @@ def parse_baseline(table: Any, label: str) -> Baseline:
             baseline.split_names = frozenset(body)
         elif name == "increases":
             baseline.increases = _parse_increases(label, body)
+        elif name == "layout":
+            if body != RECORDS_LAYOUT:
+                raise KeposError(f"{label}: ratchets.layout must be {RECORDS_LAYOUT!r} (omit it for inline tables)")
         else:
             raise KeposError(f"{label}: unknown ratchets key {name!r}")
     return baseline
@@ -329,12 +334,19 @@ def load_config(root: Path, config_path: Path | None = None) -> Config:
     else:
         found = find_policy(root)
     if found is None:
+        reject_orphaned_records(root / KEPOS_TOML)
         return Config(values=parse_policy({}, "defaults"))
     path, kind, table = found
     label = str(path.name)
-    return Config(
+    config = Config(
         values=parse_policy(table, label),
         baseline=parse_baseline(table.get(RATCHETS_SECTION), label),
         source=path,
         source_kind=kind,
     )
+    if "layout" in table.get(RATCHETS_SECTION, {}):
+        config.ledger = load_ledger(records_directory(path), config.baseline)
+        config.baseline = config.ledger.baseline()
+    else:
+        reject_orphaned_records(path)
+    return config

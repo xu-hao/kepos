@@ -22,7 +22,8 @@ wheel = Path("dist") / f"kepos-{expected}-py3-none-any.whl"
 sdist = Path("dist") / f"kepos-{expected}.tar.gz"
 MODULES = (
     "__init__.py", "__main__.py", "backlog.py", "backlog_cli.py", "cli.py", "config.py", "gate.py", "measure.py",
-    "models.py", "pyast.py", "ratchet.py", "retro.py", "store.py", "suppressions.py", "tomlwrite.py", "tree.py",
+    "models.py", "pyast.py", "ratchet.py", "records.py", "retro.py", "store.py", "suppressions.py", "tomlwrite.py",
+    "tree.py",
     *(f"friction/{name}.py" for name in (
         "__init__", "antigravity", "backlog", "claude", "clock", "codex", "codexresults", "commands", "diffmarks",
         "findings", "gatelog", "gatesignatures", "githistory", "gitio", "ledger", "redact", "signals",

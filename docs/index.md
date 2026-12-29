@@ -34,7 +34,7 @@ and a local **Retrospective & Backlog** loop for continuous improvement:
 
 | Loop | Pieces | Reads | Writes | Committed vs. local | When to run |
 | --- | --- | --- | --- | --- | --- |
-| **1. Quality Gate** | [`kepos gate`](cli.md#kepos-gate), [`kepos ratchet`](cli.md#kepos-ratchet) | Current workspace tree + `kepos.toml` (never reads `.git`) | `[ratchets]` in `kepos.toml` (only when `kepos ratchet` runs) | **Committed** in `kepos.toml` or `pyproject.toml` | Every PR and CI run (`gate`); after refactors (`ratchet --tighten`) |
+| **1. Quality Gate** | [`kepos gate`](cli.md#kepos-gate), [`kepos ratchet`](cli.md#kepos-ratchet) | Current workspace tree + `kepos.toml` (never reads `.git`) | `[ratchets]` in `kepos.toml`, or `kepos.ratchets/` [records](configuration.md#ratchet-records) (only when `kepos ratchet` runs) | **Committed** in `kepos.toml` or `pyproject.toml` | Every PR and CI run (`gate`); after refactors (`ratchet --tighten`) |
 | **2. Retrospective & Backlog** | [`kepos retro`](cli.md#kepos-retro), [`kepos backlog`](cli.md#kepos-backlog), [`harden`](skills.md#harden), [`refine`](skills.md#refine) | Past Git commits, opted-in gate logs, workspace-confined agent transcripts | `watermarks.json` and `backlog.sqlite3` under `<git-common-dir>/kepos/` | **Local only** (untracked, shared across linked worktrees) | After a batch of work (`retro --backlog`), mid-ticket (`backlog add`), or when running `harden` / `refine` |
 
 - **Loop 1 (`kepos gate`)** is a fast, `.git`-independent pass/fail check (`0` clean,
@@ -52,6 +52,7 @@ New to `kepos`? Start with the [Quickstart](quickstart.md).
 quickstart
 cli
 configuration
+ratchet-records
 skills
 reference
 changelog

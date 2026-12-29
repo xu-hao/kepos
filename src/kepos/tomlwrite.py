@@ -80,6 +80,18 @@ def replace_tables(text: str, prefix: tuple[str, ...], block: str) -> str:
     return (body + "\n\n" if body else "") + block
 
 
+def insert_first_key(text: str, prefix: tuple[str, ...], line: str) -> str:
+    """Add ``line`` directly under the ``prefix`` table header, or append that table when it has no header."""
+
+    lines = text.splitlines(keepends=True)
+    for index, current in enumerate(lines):
+        match = HEADER.match(current)
+        if match and split_dotted(match.group("name")) == prefix:
+            return "".join([*lines[:index], current.rstrip("\n") + "\n", line + "\n", *lines[index + 1:]])
+    body = text.rstrip("\n")
+    return (body + "\n\n" if body else "") + f"[{'.'.join(toml_key(part) for part in prefix)}]\n{line}\n"
+
+
 def _strip_prefix(data: dict[str, Any], prefix: tuple[str, ...]) -> tuple[dict[str, Any], Any]:
     copy = dict(data)
     node = copy
@@ -96,7 +108,12 @@ def _strip_prefix(data: dict[str, Any], prefix: tuple[str, ...]) -> tuple[dict[s
 def write_tables(path: Path, original: str, prefix: tuple[str, ...], block: str, expected: dict[str, Any]) -> str:
     """Replace the ``prefix`` tables in ``path`` atomically after verifying the result parses."""
 
-    updated = replace_tables(original, prefix, block)
+    return write_verified(path, original, prefix, replace_tables(original, prefix, block), expected)
+
+
+def write_verified(path: Path, original: str, prefix: tuple[str, ...], updated: str, expected: dict[str, Any]) -> str:
+    """Write ``updated`` only if its ``prefix`` table is ``expected`` and nothing else changed."""
+
     try:
         before, _ = _strip_prefix(tomllib.loads(original), prefix)
         after, written = _strip_prefix(tomllib.loads(updated), prefix)

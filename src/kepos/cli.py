@@ -91,6 +91,8 @@ def build_parser() -> argparse.ArgumentParser:
                       help="Lower or drop baseline entries that shrank; never raises anything.")
     mode.add_argument("--allow-increase", dest="mode", action="store_const", const="allow-increase",
                       help="Also raise or add entries for current violations (requires --reason).")
+    mode.add_argument("--migrate", dest="mode", action="store_const", const="migrate",
+                      help="Store later changes as one file each under kepos.ratchets/ so branches merge cleanly.")
     ratchet.add_argument("--reason", default=None, help="Audited justification recorded for --allow-increase.")
     ratchet.add_argument("--dry-run", action="store_true", help="Show the planned changes without writing.")
 
@@ -119,6 +121,13 @@ def _emit(payload: dict[str, Any]) -> None:
     print(json.dumps(payload, indent=2, sort_keys=False))
 
 
+def _describe_change(change: dict[str, Any]) -> str:
+    where = f"{change['category']} {change['key']}"
+    if change["category"] == "split_names":
+        return f"{change['action']} {where}"
+    return f"{change['action']} {where} {change['metric']}: {change['old']} -> {change['new']}"
+
+
 def cmd_gate(args: argparse.Namespace) -> int:
     root = _root(args)
     report = run_gate(root, args.config)
@@ -127,6 +136,9 @@ def cmd_gate(args: argparse.Namespace) -> int:
         return report.exit_code
     for item in report.violations:
         print(f"VIOLATION {describe(item)}")
+    if report.config.ledger is not None:
+        for change in report.tightenable:
+            print(f"TIGHTENABLE {_describe_change(change)}")
     for note in report.scan.notes:
         print(f"note: {note}")
     status = "OK" if report.ok else "FAILED"
@@ -137,13 +149,6 @@ def cmd_gate(args: argparse.Namespace) -> int:
     if report.tightenable:
         print("hint: run `kepos ratchet --tighten` to lock in the shrinkage")
     return report.exit_code
-
-
-def _describe_change(change: dict[str, Any]) -> str:
-    where = f"{change['category']} {change['key']}"
-    if change["category"] == "split_names":
-        return f"{change['action']} {where}"
-    return f"{change['action']} {where} {change['metric']}: {change['old']} -> {change['new']}"
 
 
 def cmd_ratchet(args: argparse.Namespace) -> int:
@@ -160,7 +165,7 @@ def cmd_ratchet(args: argparse.Namespace) -> int:
     for item in result.remaining:
         print(f"VIOLATION {describe(item)}")
     action = "would write" if result.dry_run else ("wrote" if result.written else "unchanged")
-    print(f"kepos ratchet --{result.mode}: {len(result.changes)} change(s); {action} {result.path}")
+    print(f"kepos ratchet --{result.mode}: {len(result.changes)} change(s); {action} {result.record or result.path}")
     if result.remaining:
         print('hint: shrink the offenders, or run `kepos ratchet --allow-increase --reason "..."`')
     return payload["exit_code"]

@@ -22,7 +22,7 @@
 | Code | Meaning |
 | --- | --- |
 | `0` | Clean, or the command succeeded. (`kepos retro` findings are informational leads, never violations.) |
-| `1` | Policy ceiling or ratchet baseline violation (`kepos gate`, or `kepos ratchet --tighten` when unbaselined violations remain). |
+| `1` | Policy ceiling or ratchet baseline violation (`kepos gate` — including untightened overrides in the [records layout](configuration.md#ratchet-records) — or `kepos ratchet --tighten` / `--migrate` when unbaselined violations remain). |
 | `2` | Usage or configuration error. |
 
 (local-state-store)=
@@ -98,11 +98,32 @@ Emitted by `kepos gate --json`:
 (kepos-ratchet-v1)=
 ### `kepos-ratchet-v1`
 
-Emitted by `kepos ratchet --json`: contains `mode` (`init`, `tighten`, or
-`allow-increase`), `root`, `config`, `dry_run`, `written`, `ok`, `exit_code`, `changes`
+Emitted by `kepos ratchet --json`: contains `mode` (`init`, `tighten`,
+`allow-increase`, or `migrate`), `root`, `config`, `dry_run`, `written`, `ok`, `exit_code`, `changes`
 (each with `category`, `key`, `metric`, `old`, `new`, and `action`: `add`, `increase`,
 `tighten`, or `remove`), and `remaining_violations` (same finding objects as
-`kepos-gate-v1`).
+`kepos-gate-v1`). `layout` is `inline` or `records`, and `record` is the path of the
+record file written (or planned, with `--dry-run`), else `null`.
+
+(kepos-ratchet-record-v1)=
+### `kepos-ratchet-record-v1`
+
+The TOML file format under `kepos.ratchets/` in the
+[records layout](configuration.md#ratchet-records). The file name is the first 32
+hexadecimal digits of the SHA-256 of its LF-normalized text, plus `.toml`.
+
+| Key | Meaning |
+| --- | --- |
+| `format` | `kepos-ratchet-record-v1`. |
+| `reason` | The audited `--reason`. Required if any change raises an override. |
+| `changes[].category`, `key`, `metric` | The target, as in the inline tables. Split filenames use `split_names`, the path, and `name`. |
+| `changes[].action` | `add` (start an override at the configured ceiling), `increase`, `tighten`, or `remove`. |
+| `changes[].epoch` | Which lifetime of the override the change belongs to. The highest epoch sets the base; net tightenings from earlier epochs carry forward. |
+| `changes[].old`, `new` | The signed change is `new - old`. |
+| `changes[].edit` | Fingerprint of the earlier changes and the resulting file content. Equal changes count once. |
+| `changes[].ceiling` | On `remove` (and `tighten` after a ceiling drop): the override applies only above the smallest stored ceiling in its epoch. |
+
+[The technical report](ratchet-records.md) explains why each field is needed.
 
 (kepos-retro-v1)=
 ### `kepos-retro-v1`
