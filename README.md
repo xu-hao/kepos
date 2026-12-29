@@ -34,7 +34,7 @@ never blocks a build or dirties your working tree:
 
 | Loop | Commands & skills | What it reads | What it writes | Tracked vs. local | When to run |
 | --- | --- | --- | --- | --- | --- |
-| **1. Quality Gate** | `kepos gate`, `kepos ratchet` | Current workspace files + `kepos.toml` (never reads `.git`) | `[ratchets]` in `kepos.toml` (only via `kepos ratchet`) | **Committed** in Git | Every local check & CI run (`gate`); after cleanups (`ratchet --tighten`) |
+| **1. Quality Gate** | `kepos gate`, `kepos ratchet` | Current workspace files + `kepos.toml` (never reads `.git`) | `[ratchets]` in `kepos.toml` or `kepos.ratchets/` (only via `kepos ratchet`) | **Committed** in Git | Every local check & CI run (`gate`); after cleanups (`ratchet --tighten`) |
 | **2. Retrospective & Backlog** | `kepos retro`, `kepos backlog`, `harden`, `refine` | Past Git history, opted-in gate logs, workspace-confined agent transcripts | `.git/kepos/watermarks.json` and `.git/kepos/backlog.sqlite3` | **Local only** (untracked, shared across worktrees) | Periodically / after sprints (`retro --backlog`), mid-ticket (`backlog add`), and during `harden` / `refine` |
 
 - **`kepos gate`** is a deterministic pass/fail gate (`0` clean, `1` violation, `2`
@@ -86,6 +86,7 @@ invoke `harden` and `refine`.
 kepos gate                # check context budgets, structure ceilings, split names, suppressions
 kepos ratchet --init      # baseline existing legacy excess once so it can only shrink
 kepos ratchet --tighten   # lower or remove baseline overrides after a cleanup
+kepos ratchet --migrate   # optional: one file per change, so concurrent branches merge cleanly
 
 # Loop 2: Retrospective & Backlog
 kepos retro               # rank recurring friction across commits, gate logs, and transcripts
@@ -108,7 +109,9 @@ Full documentation lives in [`docs/`](https://github.com/xu-hao/kepos/tree/main/
 - [Command reference](https://github.com/xu-hao/kepos/blob/main/docs/cli.md) — plain-English
   guides and flags for `gate`, `ratchet`, `retro`, `backlog`, and `store`
 - [Configuration](https://github.com/xu-hao/kepos/blob/main/docs/configuration.md) —
-  `kepos.toml` / `[tool.kepos]` defaults and `[ratchets]` tables
+  `kepos.toml` / `[tool.kepos]` defaults, `[ratchets]` tables, and conflict-free records
+- [How ratchet records merge](https://github.com/xu-hao/kepos/blob/main/docs/ratchet-records.md) —
+  the ceiling rule behind the records layout, worked scenarios, and limits
 - [Skills and plugins](https://github.com/xu-hao/kepos/blob/main/docs/skills.md) — how
   `harden` and `refine` close the loop
 - [Rules, exit codes, state, and JSON formats](https://github.com/xu-hao/kepos/blob/main/docs/reference.md)

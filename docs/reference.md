@@ -98,11 +98,32 @@ Emitted by `kepos gate --json`:
 (kepos-ratchet-v1)=
 ### `kepos-ratchet-v1`
 
-Emitted by `kepos ratchet --json`: contains `mode` (`init`, `tighten`, or
-`allow-increase`), `root`, `config`, `dry_run`, `written`, `ok`, `exit_code`, `changes`
+Emitted by `kepos ratchet --json`: contains `mode` (`init`, `tighten`,
+`allow-increase`, or `migrate`), `root`, `config`, `dry_run`, `written`, `ok`, `exit_code`, `changes`
 (each with `category`, `key`, `metric`, `old`, `new`, and `action`: `add`, `increase`,
 `tighten`, or `remove`), and `remaining_violations` (same finding objects as
-`kepos-gate-v1`).
+`kepos-gate-v1`). `layout` is `inline` or `records`, and `record` is the path of the
+record file written (or planned, with `--dry-run`), else `null`.
+
+(kepos-ratchet-record-v1)=
+### `kepos-ratchet-record-v1`
+
+The TOML file format under `kepos.ratchets/` in the
+[records layout](configuration.md#ratchet-records). The file name is the first 32
+hexadecimal digits of the SHA-256 of its LF-normalized text, plus `.toml`.
+
+| Key | Meaning |
+| --- | --- |
+| `format` | `kepos-ratchet-record-v1`. |
+| `reason` | The audited `--reason`. Required if any change raises an override. |
+| `changes[].category`, `key`, `metric` | The target, as in the inline tables. Split filenames use `split_names`, the path, and `name`. |
+| `changes[].action` | `add` (start an override at the configured ceiling), `increase`, `tighten`, or `remove`. |
+| `changes[].epoch` | Which lifetime of the override the change belongs to. Only the highest one counts. |
+| `changes[].old`, `new` | The signed change is `new - old`. |
+| `changes[].edit` | Fingerprint of the earlier changes and the resulting file content. Equal changes count once. |
+| `changes[].ceiling` | Only for `remove`: the override applies again only above this value. |
+
+[The technical report](ratchet-records.md) explains why each field is needed.
 
 (kepos-retro-v1)=
 ### `kepos-retro-v1`

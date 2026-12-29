@@ -18,7 +18,8 @@ the current directory.
 ## `kepos gate`
 
 **What it reads, writes, and when to run it:** `kepos gate` reads your current workspace
-files alongside `kepos.toml` (or `[tool.kepos]` in `pyproject.toml`) without ever reading
+files alongside `kepos.toml` (or `[tool.kepos]` in `pyproject.toml`) and any
+[`kepos.ratchets/` records](configuration.md#ratchet-records) without ever reading
 `.git` or writing any files. Run it locally before committing and on every CI pull
 request check to block context bloat, oversized files or functions, `*_part2` split
 filenames, and inline linter/test suppressions.
@@ -50,13 +51,15 @@ files are ignored. Exclude other generated directories (such as `docs/_build`) v
 **What it reads, writes, and when to run it:** `kepos ratchet` reads your current
 workspace measurements and updates only the `[ratchets]` baseline tables in `kepos.toml`
 (or `[tool.kepos.ratchets]` in `pyproject.toml`), preserving comments and surrounding
-configuration. Run `--init` once when adopting `kepos` on an existing codebase, and run
+configuration. In the [records layout](configuration.md#ratchet-records) it writes one new
+file under `kepos.ratchets/` instead. Run `--init` once when adopting `kepos` on an existing codebase, and run
 `--tighten` after refactors so shrinking legacy files can never grow back.
 
 ```bash
 kepos ratchet --init [--dry-run] [--json]
 kepos ratchet --tighten [--dry-run] [--json]
 kepos ratchet --allow-increase --reason "..." [--dry-run] [--json]
+kepos ratchet --migrate [--dry-run] [--json]
 ```
 
 `kepos ratchet` manages **one-way (shrinking) overrides** for legacy excess above your
@@ -72,6 +75,10 @@ configured ceilings:
 - `--allow-increase --reason "..."` explicitly raises or adds baseline overrides for
   current violations and appends an audit record (`category`, `key`, `metric`, `old`,
   `new`, `reason`) to `ratchets.increases`. A non-empty `--reason` is required.
+- `--migrate` switches to the [records layout](configuration.md#ratchet-records), where
+  concurrent branches merge without ratchet conflicts. It adds one `layout` line and
+  changes no ceiling; running it again does nothing. `--init` still writes the inline
+  baseline, and refuses with exit `2` once records exist.
 - `--dry-run` previews planned changes without modifying disk. Writes are atomic and
   verified by round-trip TOML parsing before replacing the file.
 

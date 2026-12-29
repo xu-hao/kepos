@@ -88,7 +88,8 @@ first. Then break the behavior on purpose and watch the remaining suite fail.
 
 ## 4. Lock it in
 
-1. `kepos ratchet --tighten`, then commit the smaller `[ratchets]`. It only lowers or
+1. `kepos ratchet --tighten`, then commit the smaller `[ratchets]` or the new
+   `kepos.ratchets/` record. It only lowers or
    drops recorded legacy excess.
 2. Ceilings never move on their own. When everything in a category sits well below
    its ceiling, lower the ceiling in `kepos.toml` (or `[tool.kepos]`) by hand.

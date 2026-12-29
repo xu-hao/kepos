@@ -91,6 +91,8 @@ def build_parser() -> argparse.ArgumentParser:
                       help="Lower or drop baseline entries that shrank; never raises anything.")
     mode.add_argument("--allow-increase", dest="mode", action="store_const", const="allow-increase",
                       help="Also raise or add entries for current violations (requires --reason).")
+    mode.add_argument("--migrate", dest="mode", action="store_const", const="migrate",
+                      help="Store later changes as one file each under kepos.ratchets/ so branches merge cleanly.")
     ratchet.add_argument("--reason", default=None, help="Audited justification recorded for --allow-increase.")
     ratchet.add_argument("--dry-run", action="store_true", help="Show the planned changes without writing.")
 
@@ -160,7 +162,7 @@ def cmd_ratchet(args: argparse.Namespace) -> int:
     for item in result.remaining:
         print(f"VIOLATION {describe(item)}")
     action = "would write" if result.dry_run else ("wrote" if result.written else "unchanged")
-    print(f"kepos ratchet --{result.mode}: {len(result.changes)} change(s); {action} {result.path}")
+    print(f"kepos ratchet --{result.mode}: {len(result.changes)} change(s); {action} {result.record or result.path}")
     if result.remaining:
         print('hint: shrink the offenders, or run `kepos ratchet --allow-increase --reason "..."`')
     return payload["exit_code"]

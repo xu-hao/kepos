@@ -254,6 +254,54 @@ any new file/symbol exceeding the ceiling — fails `kepos gate`. Other categori
 `ratchets.context` and `ratchets.symbols`, and `ratchets.increases` records the audit
 trail whenever `kepos ratchet --allow-increase --reason "..."` is used.
 
+(ratchet-records)=
+## Conflict-free ratchet records
+
+By default every ratchet change rewrites the `[ratchets]` tables, so two branches that
+each tighten or raise something usually conflict in Git. The optional **records layout**
+stores each change as its own file instead. Branches then merge with plain `git merge`, on
+forges, and in merge queues, with no custom merge driver:
+
+```toml
+[ratchets]
+layout = "records"
+```
+
+- The inline tables stay as the frozen starting point, including `ratchets.increases`.
+  `kepos ratchet` no longer rewrites them.
+- `--tighten` and `--allow-increase` each write one new file to `kepos.ratchets/`, next to
+  the policy file. `pyproject.toml` policies use the same name; a custom `--config
+  strict.toml` uses `strict.ratchets/`.
+- `kepos gate` adds the recorded changes to the inline value. From `900`, one branch that
+  shrinks to `700` and one that grows to `910` merge to a limit of `710`.
+
+[How ratchet records merge without conflicts](ratchet-records.md) derives the rule and
+lists the cases where the sum is not exact.
+
+### Migrate from inline tables
+
+1. Upgrade kepos everywhere it runs (developers, CI). Older versions reject the `layout`
+   key with exit `2`; they never ignore records.
+2. Run `kepos ratchet --migrate`. It adds only the `layout` line. All ceilings and audit
+   entries stay as they are.
+3. Commit the policy file, and from then on commit `kepos.ratchets/` with the code change
+   it belongs to. Do not add the directory to `.gitignore`.
+
+Branches created before the migration can still merge. If Git merges their inline edit
+cleanly, the edit is honored. Otherwise you get a Git conflict or a failing gate. After
+resolving a conflict, keep the `layout` line and run `kepos gate`.
+
+### Rules for record files
+
+- Never edit, rename, or merge record files. The name is a hash of the content, and a
+  mismatch, a malformed record, a raising record without a reason, or any other
+  non-hidden file in the directory exits `2`.
+- Do not delete records by hand: deleting a tightening raises the ceiling again. Undo a
+  change with `git revert`, or record a new one.
+- If records exist but the `layout` line is missing, every command exits `2`.
+- After merging branches that made overlapping edits, run `kepos gate`. If it lists the
+  target as tightenable, run `kepos ratchet --tighten`.
+
 ## Tightening vs. lowering ceilings
 
 `kepos ratchet --tighten` shrinks or deletes per-item overrides in `[ratchets]`, never
