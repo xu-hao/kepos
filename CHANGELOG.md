@@ -6,11 +6,15 @@ All notable changes to `kepos` are documented in this file.
 
 - Added an opt-in records layout for ratchets, so concurrent branches that tighten or raise
   ceilings merge with plain `git merge` and no merge driver (`#39`):
-  - `kepos ratchet --migrate` adds `layout = "records"` to `[ratchets]` and changes no
-    ceiling or audit entry. Repositories that do not migrate behave as before.
+  - `kepos ratchet --migrate` tightens any existing slack and adds `layout = "records"` to
+    `[ratchets]`, preserving audit entries (a one-line change when already tight).
+    Repositories that do not migrate behave as before.
   - `--tighten` and `--allow-increase` then write one immutable, content-named file per run
-    to `kepos.ratchets/`. `kepos gate` adds the recorded changes to the inline baseline.
-  - Edited or malformed records, raising records without a reason, and records without the
+    to `kepos.ratchets/`. `kepos gate` derives overrides from the inline baseline plus
+    recorded deltas (carrying tightenings across closed-and-reopened epochs) and exits `1`
+    while any override has slack above its current measurement so branch points stay tight.
+  - Edited, renamed (including dotfiles), or malformed records, non-directory or dangling
+    `kepos.ratchets` paths, raising records without a reason, and records without the
     `layout` line exit `2`.
   - `kepos-ratchet-v1` gained `layout` and `record`; records use the new
     `kepos-ratchet-record-v1` file format.

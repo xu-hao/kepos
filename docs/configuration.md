@@ -274,6 +274,10 @@ layout = "records"
   strict.toml` uses `strict.ratchets/`.
 - `kepos gate` adds the recorded changes to the inline value. From `900`, one branch that
   shrinks to `700` and one that grows to `910` merge to a limit of `710`.
+- `kepos gate` requires overrides in the records layout to stay **tight**: whenever a file
+  shrinks below its override (or overlapping edits leave slack after a merge), `kepos gate`
+  exits `1` and tells you to run `kepos ratchet --tighten` so every passing commit is an
+  exact branch point. Unmigrated single-file repositories keep slack as a non-blocking hint.
 
 [How ratchet records merge without conflicts](ratchet-records.md) derives the rule and
 lists the cases where the sum is not exact.
@@ -282,25 +286,30 @@ lists the cases where the sum is not exact.
 
 1. Upgrade kepos everywhere it runs (developers, CI). Older versions reject the `layout`
    key with exit `2`; they never ignore records.
-2. Run `kepos ratchet --migrate`. It adds only the `layout` line. All ceilings and audit
-   entries stay as they are.
+2. Run `kepos ratchet --migrate`. It tightens any existing slack in `[ratchets]` so the
+   frozen base starts tight, adds the `layout` line (a one-line diff when already tight),
+   and preserves every audit entry in `ratchets.increases`.
 3. Commit the policy file, and from then on commit `kepos.ratchets/` with the code change
    it belongs to. Do not add the directory to `.gitignore`.
 
 Branches created before the migration can still merge. If Git merges their inline edit
-cleanly, the edit is honored. Otherwise you get a Git conflict or a failing gate. After
-resolving a conflict, keep the `layout` line and run `kepos gate`.
+cleanly, the edit is honored (both inline raises and inline tightenings). Otherwise you
+get a Git conflict or a failing gate. After resolving a conflict, keep the `layout` line
+and run `kepos gate`.
 
 ### Rules for record files
 
 - Never edit, rename, or merge record files. The name is a hash of the content, and a
-  mismatch, a malformed record, a raising record without a reason, or any other
-  non-hidden file in the directory exits `2`.
+  mismatch, a malformed record, a raising record without a reason, any other file in the
+  directory (including hidden dotfiles), or a non-directory or dangling symlink at
+  `kepos.ratchets` exits `2`.
 - Do not delete records by hand: deleting a tightening raises the ceiling again. Undo a
   change with `git revert`, or record a new one.
-- If records exist but the `layout` line is missing, every command exits `2`.
-- After merging branches that made overlapping edits, run `kepos gate`. If it lists the
-  target as tightenable, run `kepos ratchet --tighten`.
+- If records exist but the `layout` line is missing, every command that loads tracked
+  policy (`kepos gate`, `kepos ratchet`, `kepos retro`, and `kepos backlog` unless
+  `--promote-threshold` is passed) exits `2`; `kepos store` does not read policy.
+- After merging branches that made overlapping edits, run `kepos gate`. If the merge left
+  slack, `kepos gate` exits `1` and tells you to run `kepos ratchet --tighten`.
 
 ## Tightening vs. lowering ceilings
 

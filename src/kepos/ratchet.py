@@ -165,22 +165,31 @@ def plan_changes(report: Report, ledger: Ledger, *, raising: bool) -> list[Chang
     current = {m.baseline_key: m.value for m in report.scan.measurements}
     planned: list[Change] = []
 
+    def target_ceiling(target: tuple[str, str, str]) -> int:
+        if target[0] == "split_names":
+            return 0
+        return report.config.ceiling(target[0], target[2], target[1]) or 0
+
     def plan(target: tuple[str, str, str], action: str, epoch: int, old: int, new: int,
              ceiling: int | None = None) -> None:
         edit = ledger.edit_id(target, _content(report.root, target[1].partition("::")[0]))
+        cap = target_ceiling(target)
+        for stale_epoch, value_e, anchor in ledger.stale_epochs(target, epoch)[1]:
+            planned.append(Change(*target, "remove", stale_epoch, value_e, anchor, edit, max(cap, anchor)))
         planned.append(Change(*target, action, epoch, old, new, edit, ceiling))
 
     for item in report.tightenable:
         target = (item["category"], item["key"], item["metric"])
         state = ledger.override(target)
         assert state.value is not None  # only live overrides are tightenable
+        ceiling = target_ceiling(target)
         if item["new"] is not None:
-            plan(target, "tighten", state.epoch, state.value, item["new"])
+            lowered = ceiling if item["new"] <= state.closed_at else None
+            plan(target, "tighten", state.epoch, state.value, item["new"], lowered)
             continue
         # Record the measured size, not the ceiling, so concurrent growth still adds up exactly.
         new = min(current.get(target, 0), state.value)
-        ceiling = 0 if target[0] == "split_names" else report.config.ceiling(target[0], target[2], target[1])
-        plan(target, "remove", state.epoch, state.value, new, max(ceiling or 0, new))
+        plan(target, "remove", state.epoch, state.value, new, max(ceiling, new))
     for item in report.violations if raising else ():
         key = item["path"] + (f"::{item['symbol']}" if item["symbol"] else "")
         target = (item["category"], key, item["metric"])
@@ -189,7 +198,9 @@ def plan_changes(report: Report, ledger: Ledger, *, raising: bool) -> list[Chang
         if state.value is not None and state.value > ceiling:
             plan(target, "increase", state.epoch, state.value, value)
         else:
-            plan(target, "add", state.epoch + 1, ceiling, value)
+            next_epoch = state.epoch + 1
+            carry, _ = ledger.stale_epochs(target, next_epoch)
+            plan(target, "add", next_epoch, ceiling - carry, value - carry)
     return planned
 
 
@@ -206,11 +217,18 @@ def _record(result: RatchetResult, ledger: Ledger, reason: str | None) -> Ratche
 
 
 def _migrate(result: RatchetResult, path: Path, prefix: tuple[str, ...], original: str) -> RatchetResult:
-    """Enable the records layout with one added line; the inline tables stay as the frozen base."""
+    """Enable the records layout and tighten any slack so the frozen base starts tight."""
 
-    if result.report.config.ledger is None and not result.dry_run:
-        expected = {"layout": RECORDS_LAYOUT, **_inline_tables(original, prefix)}
-        write_verified(path, original, prefix, insert_first_key(original, prefix, LAYOUT_LINE), expected)
+    ledger = result.report.config.ledger
+    if ledger is not None:
+        return _record(result, ledger, None)
+    if not result.dry_run:
+        if result.changes:
+            tables = baseline_tables(result.baseline, records=True)
+            write_tables(path, original, prefix, render_baseline(prefix, tables), tables)
+        else:
+            expected = {"layout": RECORDS_LAYOUT, **_inline_tables(original, prefix)}
+            write_verified(path, original, prefix, insert_first_key(original, prefix, LAYOUT_LINE), expected)
         result.written = True
     return result
 
@@ -233,8 +251,9 @@ def run_ratchet(root: Path, mode: str, *, reason: str | None = None, config_path
     ledger = report.config.ledger
     path, prefix, original = _target(root, report.config)
     if mode == "migrate":
-        unchanged = RatchetResult(mode, report, report.config.baseline, [], report.violations, path, dry_run=dry_run)
-        return _migrate(unchanged, path, prefix, original)
+        baseline, changes = _apply_tighten(report, report.config.baseline)
+        migrated = RatchetResult(mode, report, baseline, changes, _remaining(report, baseline), path, dry_run=dry_run)
+        return _migrate(migrated, path, prefix, original)
     if mode == "init" and ledger is not None and ledger.history:
         raise KeposError(f"{ledger.directory.name}/ already holds ratchet records; use `kepos ratchet --tighten` or "
                          '`kepos ratchet --allow-increase --reason "..."`')

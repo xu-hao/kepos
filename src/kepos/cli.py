@@ -121,6 +121,13 @@ def _emit(payload: dict[str, Any]) -> None:
     print(json.dumps(payload, indent=2, sort_keys=False))
 
 
+def _describe_change(change: dict[str, Any]) -> str:
+    where = f"{change['category']} {change['key']}"
+    if change["category"] == "split_names":
+        return f"{change['action']} {where}"
+    return f"{change['action']} {where} {change['metric']}: {change['old']} -> {change['new']}"
+
+
 def cmd_gate(args: argparse.Namespace) -> int:
     root = _root(args)
     report = run_gate(root, args.config)
@@ -129,6 +136,9 @@ def cmd_gate(args: argparse.Namespace) -> int:
         return report.exit_code
     for item in report.violations:
         print(f"VIOLATION {describe(item)}")
+    if report.config.ledger is not None:
+        for change in report.tightenable:
+            print(f"TIGHTENABLE {_describe_change(change)}")
     for note in report.scan.notes:
         print(f"note: {note}")
     status = "OK" if report.ok else "FAILED"
@@ -139,13 +149,6 @@ def cmd_gate(args: argparse.Namespace) -> int:
     if report.tightenable:
         print("hint: run `kepos ratchet --tighten` to lock in the shrinkage")
     return report.exit_code
-
-
-def _describe_change(change: dict[str, Any]) -> str:
-    where = f"{change['category']} {change['key']}"
-    if change["category"] == "split_names":
-        return f"{change['action']} {where}"
-    return f"{change['action']} {where} {change['metric']}: {change['old']} -> {change['new']}"
 
 
 def cmd_ratchet(args: argparse.Namespace) -> int:

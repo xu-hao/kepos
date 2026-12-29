@@ -46,6 +46,44 @@ def test_migration_adds_one_line_and_preserves_ceilings_and_audit(repo) -> None:
     assert repo.read("kepos.toml") == after
 
 
+def test_records_layout_gate_fails_on_slack_with_tighten_hint_while_inline_stays_a_hint(
+    repo, capsys, monkeypatch
+) -> None:
+    legacy_repo(repo, {LEGACY: 900}, migrate=False)
+    resize(repo, LEGACY, -20, head=False, tag="")
+    code, out, _ = kepos(["gate"], repo.root, capsys, monkeypatch)
+    assert code == 0 and "kepos ratchet --tighten" in out
+    repo.run("ratchet", "--tighten")
+    repo.run("ratchet", "--migrate")
+    resize(repo, LEGACY, -20, head=False, tag="")
+    code, out, _ = kepos(["gate"], repo.root, capsys, monkeypatch)
+    assert code == 1 and "FAILED" in out and LEGACY in out and "kepos ratchet --tighten" in out
+    report = repo.run("gate", expect=1)
+    assert report["ok"] is False and report["violations"] == []
+    assert [(item["old"], item["new"]) for item in report["tightenable"]] == [(880, 860)]
+    repo.run("ratchet", "--tighten")
+    assert repo.run("gate")["tightenable"] == [] and repo.ceilings() == {LEGACY: 860}
+
+
+def test_migrate_tightens_slack_before_freezing_the_inline_base(repo) -> None:
+    legacy_repo(repo, {"src/x.py": 900, "src/y.py": 900, "src/gone.py": 650}, migrate=False)
+    resize(repo, "src/y.py", 5, head=False, tag="audit")
+    repo.raise_to_current("keep audit")
+    resize(repo, "src/x.py", -20, head=False, tag="")
+    (repo.root / "src/gone.py").unlink()
+    before = repo.read("kepos.toml")
+    preview = repo.run("ratchet", "--migrate", "--dry-run")
+    assert preview["written"] is False and len(preview["changes"]) == 2 and repo.read("kepos.toml") == before
+    payload = repo.run("ratchet", "--migrate")
+    assert payload["written"] is True and payload["record"] is None and len(payload["changes"]) == 2
+    assert repo.records() == {} and "keep audit" in repo.read("kepos.toml")
+    assert repo.run("gate")["tightenable"] == [] and repo.ceilings() == {"src/x.py": 880, "src/y.py": 905}
+    resize(repo, "src/x.py", -10, head=False, tag="")
+    again = repo.run("ratchet", "--migrate")
+    assert again["written"] is True and again["record"] is not None
+    assert repo.run("gate")["tightenable"] == [] and repo.ceilings() == {"src/x.py": 870, "src/y.py": 905}
+
+
 def test_recording_never_touches_the_policy_file(repo) -> None:
     legacy_repo(repo, {LEGACY: 900})
     before = repo.read("kepos.toml")
@@ -89,6 +127,31 @@ def test_closed_override_does_not_return_when_the_ceiling_is_lowered(repo) -> No
     repo.write("kepos.toml", repo.read("kepos.toml").replace(f"max_lines = {CEILING}", "max_lines = 500"))
     [violation] = repo.run("gate", expect=1)["violations"]
     assert (violation["value"], violation["limit"], violation["baseline"]) == (590, 500, None)
+
+
+def test_tighten_after_lowering_ceiling_below_an_overruled_close_keeps_override(repo) -> None:
+    legacy_repo(repo, {LEGACY: 900})
+    repo.switch("a", create=True)
+    resize(repo, LEGACY, -310, head=True, tag="")
+    repo.run("ratchet", "--tighten")
+    repo.commit("a")
+    repo.switch("main")
+    repo.switch("b", create=True)
+    resize(repo, LEGACY, 20, head=False, tag="b")
+    repo.raise_to_current("b")
+    repo.commit("b")
+    repo.merge("a", "b")
+    assert repo.ceilings() == {LEGACY: 610}
+    repo.write("kepos.toml", repo.read("kepos.toml").replace(f"max_lines = {CEILING}", "max_lines = 500"))
+    resize(repo, LEGACY, -20, head=False, tag="")
+    assert repo.run("ratchet", "--tighten")["written"] is True
+    assert repo.run("gate")["ok"] is True and repo.ceilings() == {LEGACY: 590}
+    resize(repo, LEGACY, 1, head=False, tag="extra")
+    repo.run("gate", expect=1)
+    resize(repo, LEGACY, -101, head=False, tag="")
+    repo.run("ratchet", "--tighten")
+    repo.write("kepos.toml", repo.read("kepos.toml").replace("max_lines = 500", "max_lines = 450"))
+    assert repo.run("gate", expect=1)["violations"][0]["baseline"] is None
 
 
 def test_deleted_file_and_disabled_check_close_overrides(repo) -> None:
@@ -159,12 +222,27 @@ def test_malformed_record_is_a_config_error(repo, old, new, needle) -> None:
     assert needle in repo.run("gate", expect=2)["error"]
 
 
-def test_unexpected_files_are_rejected_and_dotfiles_ignored(repo) -> None:
-    _raised(repo)
+def test_dotfile_and_renamed_dotfile_records_are_rejected(repo) -> None:
+    [(record_path, _)] = _raised(repo).records().items()
     repo.write("kepos.ratchets/.gitkeep", "")
-    repo.run("gate")
+    assert "not a ratchet record" in repo.run("gate", expect=2)["error"]
+    (repo.root / "kepos.ratchets/.gitkeep").unlink()
     repo.write("kepos.ratchets/notes.toml", "x = 1\n")
     assert "not a ratchet record" in repo.run("gate", expect=2)["error"]
+    (repo.root / "kepos.ratchets/notes.toml").unlink()
+    hidden = record_path.parent / f".{record_path.name}"
+    record_path.rename(hidden)
+    assert "not a ratchet record" in repo.run("gate", expect=2)["error"]
+
+
+def test_dangling_records_symlink_is_rejected(repo) -> None:
+    [(record_path, _)] = _raised(repo).records().items()
+    record_path.unlink()
+    (repo.root / "kepos.ratchets").rmdir()
+    (repo.root / "kepos.ratchets").symlink_to("missing-target")
+    assert "must be a directory" in repo.run("gate", expect=2)["error"]
+    repo.write("kepos.toml", repo.read("kepos.toml").replace('layout = "records"\n', ""))
+    assert "must be a directory" in repo.run("gate", expect=2)["error"]
 
 
 def test_records_without_the_layout_line_are_rejected(repo) -> None:

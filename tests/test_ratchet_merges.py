@@ -120,7 +120,54 @@ def test_repeating_an_edit_later_counts_again(repo) -> None:
     assert repo.ceilings() == {LEGACY: 901} and len(repo.records()) == 3
 
 
-def test_overlapping_growth_leaves_visible_slack_that_tighten_removes(repo) -> None:
+def test_migrating_a_repo_with_slack_prevents_double_subtraction_on_merge(repo) -> None:
+    legacy_repo(repo, {"src/x.py": 900, "src/y.py": 900}, migrate=False)
+    resize(repo, "src/x.py", -20, head=False, tag="")
+    repo.run("ratchet", "--migrate")
+    repo.commit("migrated")
+    repo.switch("a", create=True)
+    repo.write("src/x.py", "x = 0\n" + "".join(repo.read("src/x.py").splitlines(keepends=True)[1:]))
+    repo.run("ratchet", "--tighten")
+    repo.commit("a")
+    repo.switch("main")
+    repo.switch("b", create=True)
+    resize(repo, "src/y.py", 1, head=False, tag="y")
+    repo.raise_to_current("y needs it")
+    repo.commit("b")
+    repo.merge("b", "a")
+    assert repo.run("gate")["ok"] is True and repo.ceilings() == {"src/x.py": 880, "src/y.py": 901}
+
+
+def test_stale_epoch_raise_re_recorded_after_reopen_never_absorbs_later_tightening(repo) -> None:
+    legacy_repo(repo, {LEGACY: 750})
+    _branch(repo, "a", {LEGACY: -308}, head=True)
+    resize(repo, LEGACY, 162, head=True, tag="reopen")
+    repo.raise_to_current("reopen")
+    repo.commit("reopen")
+    repo.switch("main")
+    repo.switch("b", create=True)
+    resize(repo, LEGACY, 306, head=False, tag="grow")
+    repo.raise_to_current("grow")
+    resize(repo, LEGACY, -30, head=False, tag="")
+    repo.run("ratchet", "--tighten")
+    repo.commit("b")
+    repo.switch("a")
+    repo.switch("ab", create=True)
+    git(["merge", "-q", "--no-edit", "b"], repo.root)
+    repo.raise_to_current("re-record b in epoch 1")
+    repo.commit("ab")
+    repo.switch("main")
+    repo.switch("c", create=True)
+    body = repo.read(LEGACY).splitlines(keepends=True)
+    repo.write(LEGACY, "".join(body[:350] + body[615:]))  # middle 265 lines, disjoint from head and tail
+    repo.run("ratchet", "--tighten")
+    repo.commit("c")
+    repo.merge("ab", "c")
+    assert repo.read(LEGACY).count("\n") == 615
+    assert (repo.ceilings().get(LEGACY) or CEILING) <= 615
+
+
+def test_overlapping_growth_slack_fails_gate_until_tightened(repo) -> None:
     legacy_repo(repo, {LEGACY: 900})
     for name, own in (("a", True), ("b", False)):
         repo.switch("main")
@@ -131,10 +178,39 @@ def test_overlapping_growth_leaves_visible_slack_that_tighten_removes(repo) -> N
         repo.raise_to_current(name)
         repo.commit(name)
     repo.merge("a", "b")
-    [slack] = repo.run("gate")["tightenable"]
+    [slack] = repo.run("gate", expect=1)["tightenable"]
     assert (slack["old"], slack["new"]) == (913, 907)
     repo.run("ratchet", "--tighten")
-    assert repo.ceilings() == {LEGACY: 907}
+    assert repo.run("gate")["ok"] is True and repo.ceilings() == {LEGACY: 907}
+
+
+def test_tightened_branch_point_merges_exact_across_review_slack_reproductions(repo) -> None:
+    legacy_repo(repo, {"src/x.py": 900, "src/y.py": 900})
+    resize(repo, "src/x.py", -20, head=False, tag="")
+    repo.commit("shrink-without-tighten")
+    repo.run("gate", expect=1)
+    repo.run("ratchet", "--tighten")
+    repo.commit("tight-branch-point")
+
+    repo.switch("a0", create=True)
+    repo.write("src/x.py", "x = 0\n" + "".join(repo.read("src/x.py").splitlines(keepends=True)[1:]))
+    repo.run("ratchet", "--tighten")
+    repo.commit("a0")
+    repo.switch("main")
+    repo.switch("b0", create=True)
+    resize(repo, "src/y.py", 1, head=False, tag="y")
+    repo.raise_to_current("y needs it")
+    repo.commit("b0")
+    repo.merge("b0", "a0")
+    assert repo.run("gate")["ok"] is True and repo.ceilings() == {"src/x.py": 880, "src/y.py": 901}
+
+    for index, (da, db, expected) in enumerate(((30, 30, 940), (-180, 30, 730), (-10, -5, 865)), start=1):
+        repo.switch("main")
+        git(["branch", "-q", "-D", "merged"], repo.root)
+        _branch(repo, f"a{index}", {"src/x.py": da}, head=True)
+        _branch(repo, f"b{index}", {"src/x.py": db}, head=False)
+        repo.merge(f"a{index}", f"b{index}")
+        assert repo.run("gate")["ok"] is True and repo.ceilings()["src/x.py"] == expected
 
 
 def test_overlapping_shrinkage_fails_loudly_and_needs_a_reason(repo) -> None:
@@ -201,7 +277,106 @@ def test_raise_of_an_epoch_that_was_closed_and_reopened_elsewhere_is_loud(repo) 
     assert (violation["value"], violation["baseline"]) == (630, 620)
 
 
-def test_same_edit_recorded_from_different_states_leaves_visible_slack(repo) -> None:
+def test_tightening_is_preserved_when_another_branch_closes_and_reopens(repo) -> None:
+    legacy_repo(repo, {"src/x.py": 900, "src/y.py": 900})
+    _branch(repo, "a", {"src/x.py": -400}, head=True)
+    resize(repo, "src/x.py", 350, head=True, tag="reopen")
+    repo.raise_to_current("reopen")
+    repo.commit("reopen")
+    _branch(repo, "b", {"src/x.py": -100}, head=False)
+    for order in (("b", "a"), ("a", "b")):
+        repo.merge(*order)
+        assert repo.read("src/x.py").count("\n") == 750
+        assert repo.run("gate")["ok"] is True and repo.ceilings() == {"src/x.py": 750, "src/y.py": 900}
+        resize(repo, "src/x.py", 1, head=False, tag="sneak1")
+        repo.run("gate", expect=1)
+        resize(repo, "src/x.py", 99, head=False, tag="sneak100")
+        repo.run("gate", expect=1)
+        git(["switch", "-q", "-f", "main"], repo.root)
+        git(["branch", "-q", "-D", "merged"], repo.root)
+
+
+def test_pre_migration_inline_tightening_is_preserved_across_close_and_reopen(repo) -> None:
+    legacy_repo(repo, {LEGACY: 900, "src/z.py": 700}, migrate=False)
+    _branch(repo, "old", {LEGACY: -100}, head=False)
+    repo.switch("main")
+    repo.run("ratchet", "--migrate")
+    repo.commit("migrate")
+    _branch(repo, "new", {LEGACY: -400}, head=True)
+    resize(repo, LEGACY, 350, head=True, tag="reopen")
+    repo.raise_to_current("reopen")
+    repo.commit("reopen")
+    repo.merge("new", "old")
+    assert repo.read(LEGACY).count("\n") == 750
+    assert repo.run("gate")["ok"] is True and repo.ceilings() == {LEGACY: 750, "src/z.py": 700}
+    resize(repo, LEGACY, 1, head=False, tag="sneak")
+    repo.run("gate", expect=1)
+
+
+def test_reopening_after_merging_close_and_tighten_does_not_double_subtract(repo) -> None:
+    legacy_repo(repo, {LEGACY: 900})
+    _branch(repo, "a", {LEGACY: -400}, head=True)
+    _branch(repo, "b", {LEGACY: -100}, head=False)
+    repo.switch("main")
+    git(["merge", "-q", "--no-edit", "a"], repo.root)
+    git(["merge", "-q", "--no-edit", "b"], repo.root)
+    assert repo.run("gate")["ok"] is True and repo.ceilings() == {}
+    resize(repo, LEGACY, 200, head=False, tag="fill")
+    assert repo.run("gate")["ok"] is True
+    repo.commit("at-ceiling")
+    _branch(repo, "c", {LEGACY: 20}, head=True)
+    _branch(repo, "d", {LEGACY: 15}, head=False)
+    repo.merge("c", "d")
+    assert repo.run("gate")["ok"] is True and repo.ceilings() == {LEGACY: 635}
+
+
+def test_second_reopen_advances_to_epoch_two_and_preserves_epoch_one_tightening(repo) -> None:
+    legacy_repo(repo, {LEGACY: 900})
+    resize(repo, LEGACY, -400, head=False, tag="")
+    repo.run("ratchet", "--tighten")
+    resize(repo, LEGACY, 200, head=False, tag="e1")
+    repo.raise_to_current("epoch 1")
+    repo.commit("epoch1")
+    _branch(repo, "a", {LEGACY: -200}, head=True)
+    resize(repo, LEGACY, 350, head=True, tag="e2")
+    repo.raise_to_current("epoch 2")
+    repo.commit("epoch2")
+    _branch(repo, "b", {LEGACY: -50}, head=False)
+    repo.merge("a", "b")
+    assert repo.read(LEGACY).count("\n") == 800
+    assert repo.run("gate")["ok"] is True and repo.ceilings() == {LEGACY: 800}
+
+
+def test_unrecorded_shrinkage_after_close_merged_with_raise_fails_gate_until_tightened(repo) -> None:
+    legacy_repo(repo, {LEGACY: 900})
+    repo.switch("a", create=True)
+    resize(repo, LEGACY, -400, head=True, tag="")
+    repo.run("ratchet", "--tighten")
+    resize(repo, LEGACY, -200, head=True, tag="")
+    assert repo.run("gate")["ok"] is True
+    repo.commit("a")
+    _branch(repo, "b", {LEGACY: 150}, head=False)
+    repo.merge("a", "b")
+    assert repo.read(LEGACY).count("\n") == 450
+    [slack] = repo.run("gate", expect=1)["tightenable"]
+    assert (slack["action"], slack["old"], slack["new"]) == ("remove", 650, None)
+    repo.run("ratchet", "--tighten")
+    assert repo.run("gate")["ok"] is True and repo.ceilings() == {}
+
+
+def test_renamed_file_merged_with_growth_on_old_path_fails_strictly(repo) -> None:
+    legacy_repo(repo, {LEGACY: 900})
+    repo.switch("a", create=True)
+    git(["mv", LEGACY, "src/renamed.py"], repo.root)
+    repo.raise_to_current("rename")
+    repo.commit("a")
+    _branch(repo, "b", {LEGACY: 10}, head=False)
+    repo.merge("a", "b")
+    [violation] = repo.run("gate", expect=1)["violations"]
+    assert (violation["path"], violation["value"], violation["limit"]) == ("src/renamed.py", 910, 900)
+
+
+def test_same_edit_recorded_from_different_states_fails_gate_until_tightened(repo) -> None:
     legacy_repo(repo, {LEGACY: 900})
     _branch(repo, "a", {LEGACY: 5}, head=True)
     for name, start in (("b", "main"), ("c", "a")):
@@ -211,8 +386,10 @@ def test_same_edit_recorded_from_different_states_leaves_visible_slack(repo) -> 
         repo.raise_to_current(name)
         repo.commit(name)
     repo.merge("b", "c")
-    [slack] = repo.run("gate")["tightenable"]
+    [slack] = repo.run("gate", expect=1)["tightenable"]
     assert (slack["old"], slack["new"]) == (913, 909)
+    repo.run("ratchet", "--tighten")
+    assert repo.run("gate")["ok"] is True and repo.ceilings() == {LEGACY: 909}
 
 
 def test_split_names_add_and_remove_across_branches(repo) -> None:

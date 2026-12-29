@@ -43,7 +43,7 @@ class Change:
     old: int
     new: int
     edit: str
-    ceiling: int | None = None  # only on "remove": the epoch stays closed until its value exceeds this
+    ceiling: int | None = None  # on "remove" (or "tighten" after a ceiling drop): closed at or below this
 
     @property
     def target(self) -> BaselineKey:
@@ -59,6 +59,7 @@ class Override:
 
     epoch: int
     value: int | None
+    closed_at: int = 0
 
 
 @dataclass
@@ -81,19 +82,53 @@ class Ledger:
             return 1 if key in self.inline.split_names else None
         return self.inline.entries.get(target)
 
+    def _stale_base(self, target: BaselineKey, epoch: int, in_epoch: list[Change]) -> int:
+        if epoch == 0:
+            inline = self._inline_value(target)
+            return 0 if inline is None else inline
+        adds = [change.old for change in in_epoch if change.action == "add"]
+        return min(adds) if adds else max(change.old for change in in_epoch)
+
+    def stale_epochs(self, target: BaselineKey, stop_epoch: int) -> tuple[int, list[tuple[int, int, int]]]:
+        """Return ``(carry, surpluses)`` across epochs ``< stop_epoch``.
+
+        ``carry`` (``<= 0``) preserves tightenings from earlier epochs after another branch closed and
+        reopened the target; ``surpluses`` lists ignored raises ``(epoch, value, anchor)`` to drain on write.
+        """
+
+        changes = self.history.get(target, frozenset())
+        carry = 0
+        surpluses: list[tuple[int, int, int]] = []
+        for current_epoch in range(stop_epoch):
+            in_epoch = [change for change in changes if change.epoch == current_epoch]
+            if not in_epoch:
+                continue
+            base = self._stale_base(target, current_epoch, in_epoch)
+            value = base + sum(change.new - change.old for change in in_epoch) + carry
+            removes = [change.new for change in in_epoch if change.action == "remove"]
+            anchor = max(removes) if removes else max([base, *(c.new for c in in_epoch if c.new > c.old)])
+            if value > anchor:
+                surpluses.append((current_epoch, value, anchor))
+            carry = min(0, value - anchor)
+        return carry, surpluses
+
     def override(self, target: BaselineKey) -> Override:
-        """Derive one target: the newest epoch's base plus the sum of that epoch's deltas."""
+        """Derive one target: the newest epoch's base plus its deltas and any earlier tightening carry."""
 
         changes = self.history.get(target, frozenset())
         epoch = max((change.epoch for change in changes), default=0)
+        carry, _ = self.stale_epochs(target, epoch)
         current = [change for change in changes if change.epoch == epoch]
         base = self._inline_value(target) if epoch == 0 else min(
             (change.old for change in current if change.action == "add"), default=None)
-        if base is None or not current:
-            return Override(epoch, base)
-        value = base + sum(change.new - change.old for change in current)
-        closed_at = max((change.ceiling for change in current if change.ceiling is not None), default=0)
-        return Override(epoch, value if value > closed_at else None)
+        if base is None:
+            return Override(epoch, None)
+        if not current:
+            return Override(0, base)
+        value = base + sum(change.new - change.old for change in current) + carry
+        ceilings = [change.ceiling for change in current if change.ceiling is not None]
+        closed_at = min(ceilings) if ceilings else 0
+        return Override(epoch, value if value > closed_at else None, closed_at)
 
     def baseline(self) -> Baseline:
         """Return the effective baseline that ``kepos gate`` enforces."""
@@ -133,7 +168,9 @@ def _is_count(value: Any) -> bool:
 def _check_shape(where: str, item: Any) -> None:
     if not isinstance(item, dict):
         raise KeposError(f"{where} must be a table")
-    expected = CHANGE_KEYS | {"ceiling"} if item.get("action") == "remove" else CHANGE_KEYS
+    action = item.get("action")
+    allow_ceiling = action == "remove" or (action == "tighten" and "ceiling" in item)
+    expected = CHANGE_KEYS | {"ceiling"} if allow_ceiling else CHANGE_KEYS
     if set(item) != expected:
         raise KeposError(f"{where} must have exactly the keys {sorted(expected)}")
     counts = [name for name in (*COUNTS, "ceiling") if name in item and not _is_count(item[name])]
@@ -157,7 +194,7 @@ def _parse_change(where: str, item: Any) -> Change:
     consistent = {
         "add": change.new > change.old and change.epoch >= 1,
         "increase": change.new > change.old,
-        "tighten": change.new < change.old,
+        "tighten": change.new < change.old and (change.ceiling is None or change.ceiling < change.new),
         "remove": change.new <= change.old and change.new <= (change.ceiling or 0),
     }[change.action]
     if not consistent:
@@ -205,14 +242,14 @@ def record_name(text: str) -> str:
 
 
 def _record_files(directory: Path) -> list[Path]:
-    """List record files; dotfiles are ignored and anything else unexpected is an error."""
+    """List record files; any non-directory path or unexpected file (including dotfiles) is an error."""
 
-    if not directory.exists():
+    if not directory.exists() and not directory.is_symlink():
         return []
     if not directory.is_dir():
         raise KeposError(f"{directory}: must be a directory of ratchet records")
     try:
-        files = sorted(path for path in directory.iterdir() if not path.name.startswith("."))
+        files = sorted(directory.iterdir())
     except OSError as exc:
         raise KeposError(f"{directory}: cannot read: {exc}") from exc
     for path in files:
