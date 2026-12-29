@@ -2,7 +2,7 @@
 
 All notable changes to `kepos` are documented in this file.
 
-## Unreleased
+## 0.4.0 — 2026-12-29
 
 - Resolved symlinked `--config` paths before deriving the default workspace root, policy
   kind (`kepos.toml` vs. `pyproject.toml`), and sibling `<stem>.ratchets/` records
