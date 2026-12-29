@@ -10,7 +10,7 @@ from typing import Any, Sequence
 
 from kepos import __version__
 from kepos.backlog_cli import add_backlog_parser, cmd_backlog
-from kepos.config import discover_root
+from kepos.config import discover_root, resolve_config_path
 from kepos.friction.findings import pointer, table
 from kepos.gate import describe, report_json, run_gate
 from kepos.llm.analyze import ProposedRule, format_proposed_toml
@@ -106,15 +106,18 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _root(args: argparse.Namespace) -> Path:
+def _scope(args: argparse.Namespace) -> tuple[Path, Path | None]:
+    root: Path | None = None
     if args.root is not None:
         root = args.root.resolve()
         if not root.is_dir():
             raise KeposError(f"--root is not a directory: {args.root}")
-        return root
-    if args.config is not None:
-        return args.config.resolve().parent
-    return discover_root(Path.cwd())
+    config = None if args.config is None else resolve_config_path(args.config)
+    if root is not None:
+        return root, config
+    if config is not None:
+        return config.parent, config
+    return discover_root(Path.cwd()), None
 
 
 def _emit(payload: dict[str, Any]) -> None:
@@ -129,8 +132,8 @@ def _describe_change(change: dict[str, Any]) -> str:
 
 
 def cmd_gate(args: argparse.Namespace) -> int:
-    root = _root(args)
-    report = run_gate(root, args.config)
+    root, config = _scope(args)
+    report = run_gate(root, config)
     if args.json:
         _emit(report_json(report))
         return report.exit_code
@@ -154,8 +157,8 @@ def cmd_gate(args: argparse.Namespace) -> int:
 def cmd_ratchet(args: argparse.Namespace) -> int:
     if args.reason is not None and args.mode != "allow-increase":
         raise KeposError("--reason is only valid with --allow-increase")
-    root = _root(args)
-    result = run_ratchet(root, args.mode, reason=args.reason, config_path=args.config, dry_run=args.dry_run)
+    root, config = _scope(args)
+    result = run_ratchet(root, args.mode, reason=args.reason, config_path=config, dry_run=args.dry_run)
     payload = ratchet_json(result)
     if args.json:
         _emit(payload)
@@ -195,8 +198,9 @@ def _print_llm_dry_run(dry_run: dict[str, Any]) -> None:
 def cmd_retro(args: argparse.Namespace) -> int:
     if args.limit < 0:
         raise KeposError("--limit must not be negative")
+    root, config = _scope(args)
     options = RetroOptions(
-        root=_root(args), config_path=args.config, state_dir=args.state_dir, full=args.full, since=args.since,
+        root=root, config_path=config, state_dir=args.state_dir, full=args.full, since=args.since,
         gate_logs=args.gate_logs, transcript_dirs=args.transcript_dirs,
         use_transcripts=not args.no_transcripts, max_commits=args.max_commits, min_count=args.min_count,
         backlog=args.backlog, llm=args.llm, rules_only=args.rules_only, llm_dry_run=args.llm_dry_run,

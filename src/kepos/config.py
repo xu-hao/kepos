@@ -317,20 +317,34 @@ def parse_baseline(table: Any, label: str) -> Baseline:
     return baseline
 
 
+def resolve_config_path(config_path: Path) -> Path:
+    """Resolve an explicit ``--config`` policy file path, following symlinks."""
+
+    try:
+        resolved = config_path.resolve(strict=True)
+        is_file = resolved.is_file()
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise KeposError(f"config file not found: {config_path}") from exc
+    except (OSError, RuntimeError) as exc:
+        raise KeposError(f"{config_path}: cannot read: {exc}") from exc
+    if not is_file:
+        raise KeposError(f"config file not found: {config_path}")
+    return resolved
+
+
 def load_config(root: Path, config_path: Path | None = None) -> Config:
     """Load policy for ``root`` (or an explicit file), falling back to defaults."""
 
     found: tuple[Path, str, dict[str, Any]] | None
     if config_path is not None:
-        if not config_path.is_file():
-            raise KeposError(f"config file not found: {config_path}")
-        if config_path.name == PYPROJECT_TOML:
-            table = _pyproject_table(config_path)
+        resolved = resolve_config_path(config_path)
+        if resolved.name == PYPROJECT_TOML:
+            table = _pyproject_table(resolved)
             if table is None:
                 raise KeposError(f"{config_path}: no [tool.kepos] table")
-            found = (config_path, PYPROJECT_TOML, table)
+            found = (resolved, PYPROJECT_TOML, table)
         else:
-            found = (config_path, KEPOS_TOML, _read_toml(config_path))
+            found = (resolved, KEPOS_TOML, _read_toml(resolved))
     else:
         found = find_policy(root)
     if found is None:

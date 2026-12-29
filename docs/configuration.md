@@ -271,7 +271,9 @@ layout = "records"
   `kepos ratchet` no longer rewrites them.
 - `--tighten` and `--allow-increase` each write one new file to `kepos.ratchets/`, next to
   the policy file. `pyproject.toml` policies use the same name; a custom `--config
-  strict.toml` uses `strict.ratchets/`.
+  strict.toml` uses `strict.ratchets/` (when `--config` is a symlink, `kepos` resolves it
+  first so records live beside the target policy file and inline updates preserve the
+  symlink).
 - `kepos gate` adds the recorded changes to the inline value. From `900`, one branch that
   shrinks to `700` and one that grows to `910` merge to a limit of `710`.
 - `kepos gate` requires overrides in the records layout to stay **tight**: whenever a file

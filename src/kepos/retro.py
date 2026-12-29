@@ -205,9 +205,9 @@ def run_retro(options: RetroOptions) -> RetroReport:
 
     _validate(options)
     llm_specs = _resolve_llm_specs(options)
+    config = load_config(options.root, options.config_path)
     workspace = discover_workspace(options.root)
     directory = _state_directory(options)
-    config = load_config(options.root, options.config_path)
     now = time.time()
     window = None if options.since is None else resolve_window(workspace, options.since, now)
     mode = "since" if window else "full" if options.full else "incremental"

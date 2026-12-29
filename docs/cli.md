@@ -10,10 +10,11 @@ succeeded), `1` (policy or ratchet violation), and `2` (usage or configuration e
 see [exit codes](reference.md#exit-codes).
 
 (workspace-root)=
-`gate`, `ratchet`, and `retro` accept `--root DIR` and `--config FILE`. Without `--root`,
-the workspace root is the directory containing `--config`, otherwise the nearest ancestor
-of the current working directory holding [tracked policy](configuration.md), otherwise
-the current directory.
+`gate`, `ratchet`, and `retro` accept `--root DIR` and `--config FILE`. `--config` follows
+symlinks to the target policy file first (exiting `2` if missing, broken, or not a file).
+Without `--root`, the workspace root is the directory containing the resolved `--config`
+file, otherwise the nearest ancestor of the current working directory holding
+[tracked policy](configuration.md), otherwise the current directory.
 
 ## `kepos gate`
 
