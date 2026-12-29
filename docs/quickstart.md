@@ -12,7 +12,7 @@ This guide walks through installing `kepos`, putting an existing repository behi
 uv tool install kepos
 # or: pipx install kepos
 # or: pip install kepos
-kepos --version            # kepos 0.3.1
+kepos --version            # kepos 0.4.0
 python -m kepos --version  # same CLI when invoked as a module
 ```
 
